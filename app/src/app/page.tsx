@@ -127,6 +127,13 @@ export default function Page() {
     setBusy(null);
   }, [pushTrace, takeSnap]);
 
+  const newTrade = useCallback(() => {
+    traceRef.current = []; setTrace([]);
+    setIdea(IDEA_A); setDate(CHIPS[0].date); setReply(""); setComment(""); setDraft(null); setEdited(false); setErr(null);
+    setSnap((s) => s && { ...s, pending: null, trade: null, plan: null, monitor: null, alerts: [], postMortem: null, cards: [], trace: [] });
+    run("newTrade", { action: "newTrade" });
+  }, [run]);
+
   const replay = useCallback(async () => {
     setBusy("replay"); setErr(null);
     try {
@@ -200,7 +207,7 @@ export default function Page() {
       }
       case 7: if (snap.pending?.kind === "CONFIRM_UNWIND") return { title: "Confirm the unwind", why: `An offsetting package will close the position. Estimated realised P&L ${money(snap.pending.payload.realizedPnlEstimate)}. Confirm to book it.`, action: <Btn primary busy={busy === "confirmUnwind"} busyLabel="Unwinding…" disabled={!idle} onClick={() => run("confirmUnwind", { action: "confirmUnwind", gateId: snap.pending!.gateId })}>Confirm unwind</Btn> };
         return { title: "Writing the post-mortem", why: "The position is closed. The assistant is writing up what happened.", action: <Btn primary busy busyLabel="Writing…" onClick={() => {}}>Working</Btn> };
-      default: return { title: "Done: review what was learned", why: "The post-mortem and lessons are saved to memory and will shape the next trade's monitoring plan.", action: <Btn primary busy={busy === "newTrade"} busyLabel="Resetting…" disabled={!idle} onClick={() => run("newTrade", { action: "newTrade" })}>New trade (keeps memory)</Btn> };
+      default: return { title: "Done: review what was learned", why: "The post-mortem and lessons are saved to memory and will shape the next trade's monitoring plan.", action: <Btn primary busy={busy === "newTrade"} busyLabel="Resetting…" disabled={!idle} onClick={() => newTrade()}>New trade (keeps memory)</Btn> };
     }
   })();
 
@@ -218,7 +225,7 @@ export default function Page() {
       <header className="app">
         <span className="name">Tenor</span><span className="desk">Your copilot for OTC trades · Rates desk · PM</span><span className="spacer" />
         <button className="link" onClick={() => setAudit(true)}>Audit log</button>
-        {snap && step > 1 && <button className="link" disabled={working} onClick={() => run("newTrade", { action: "newTrade" })}>New trade</button>}
+        {snap && step > 1 && <button className="link" disabled={working} onClick={() => newTrade()}>New trade</button>}
       </header>
 
       <nav className="stepper" aria-label="Workflow">

@@ -1,256 +1,386 @@
 "use client";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-/* eslint-disable @typescript-eslint/no-explicit-any */
-type Snap = any;
-const PROMPT = "Put on a 2s10s steepener, 100k DV01, cleared at LCH. Thesis: term premium rebuilds as Treasury supply stays heavy and the Fed cuts the front end.";
-const fmt = (n?: number) => (n === undefined || n === null ? "-" : n.toLocaleString("en-US", { maximumFractionDigits: 0 }));
-const money = (n?: number) => (n === undefined ? "-" : `${n < 0 ? "−" : ""}$${fmt(Math.abs(n))}`);
-const hue = (s: string) => (s === "BROKEN" ? "#dc2626" : s === "WEAKENING" ? "#b45309" : "#047857");
-const short = (id: string) => id.replace(/^P\d-/, "");
+/* ---------- types (loose: server owns validation) ---------- */
+type Json = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+type Trace = { id: number; kind: string; title: string; args?: string; result?: string; status: "pending" | "running" | "done" | "failed"; ms?: number; model?: string; fallbackFrom?: string[] };
+type Snap = {
+  day: number; totalDays: number; pending: { gateId: string; kind: string; payload: Json } | null; trade: Json | null; plan: Json | null; monitor: Json | null;
+  alerts: Json[]; postMortem: string | null; lessons: Json[]; trust: Record<string, number>; cards: Json[]; trace: Trace[]; busy: boolean;
+  series: { day: number; spread: number | null }[]; entrySpread: number | null; stopBp: number | null; audit: Json[]; shockDay: number;
+};
 
-function Ring({ status }: { status: string }) {
-  const pct = status === "BROKEN" ? 0.1 : status === "WEAKENING" ? 0.5 : 1;
-  const c = 2 * Math.PI * 19;
+const IDEA_A = "I think the 2s10s curve steepens over the next 6 weeks: front-end yields fall on Fed cuts while heavy Treasury supply keeps the long end up. Put on a DV01-neutral steepener, 100k DV01 a leg, cleared at LCH.";
+const IDEA_B = "Same 2s10s steepener, DV01-neutral at 100k a leg, cleared at LCH, but I want it effective on 23 Dec.";
+const CHIPS = [
+  { label: "2s10s steepener", text: IDEA_A, date: "2026-12-07" },
+  { label: "Dec 23 holiday variant", text: IDEA_B, date: "2026-12-23" },
+];
+const STEPS: [string, boolean][] = [["Describe idea", false], ["Review ticket", true], ["Book", false], ["Approve plan", true], ["Monitor", false], ["Decide on alert", true], ["Unwind & post-mortem", false], ["Lessons", false]];
+
+/* ---------- plain-language trace ---------- */
+const PLAIN: Record<string, string> = {
+  get_market_snapshot: "Read today's curve and the 2s10s spread", search_memory: "Checked memory for lessons from earlier trades",
+  compute_dv01_weights: "Sized the two legs so they are DV01-neutral", build_ticket: "Built the trade ticket with desk defaults",
+  validate_ticket: "Checked the ticket against booking rules", fix_ticket: "Fixed the booking issue and re-checked",
+  request_pm_confirmation_to_book: "Asked you to confirm the ticket", build_monitoring_plan: "Drafted the thesis and monitoring plan",
+  request_pm_plan_approval: "Asked you to approve the monitoring plan", evaluate_thesis_health: "Checked thesis health against the plan",
+  mongo_find: "Looked up saved records", mongo_note: "Saved a note to the trade file", write_audit: "Logged the reasoning to the audit trail",
+  request_unwind_confirmation: "Asked you to confirm the unwind", write_post_mortem: "Wrote the post-mortem", write_lesson: "Recorded what it learned for next time",
+};
+function plain(t: Trace): string {
+  if (t.kind === "user") return ({ pm_idea: "You described a trade idea", pm_confirm_ticket: "You confirmed the ticket", pm_approve_plan: "You approved the plan", pm_reply: "You replied to the alert", pm_confirm_unwind: "You confirmed the unwind", alert: "An alert needs your decision" } as Record<string, string>)[t.title.replace(/^event: /, "")] ?? "You acted";
+  if (t.kind === "model") return t.status === "running" ? "Working out the next step…" : "";
+  if (t.title === "price_curve") { const m = /(\d+)/.exec(t.args ?? ""); return m ? `Priced the ${m[1]}y swap off the curve` : "Priced a swap off the curve"; }
+  if (t.status === "failed") return t.kind === "tool" ? `${PLAIN[t.title] ?? "A step"} – not allowed or not possible, adjusting` : t.title;
+  return PLAIN[t.title] ?? t.title.replace(/_/g, " ");
+}
+
+/* ---------- format ---------- */
+const fmt = (n: number | null | undefined, d = 1) => (n === null || n === undefined || Number.isNaN(n) ? "–" : n.toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d }));
+const money = (n: number | null | undefined) => (n === null || n === undefined ? "–" : `${n < 0 ? "−" : ""}$${Math.abs(Math.round(n)).toLocaleString("en-US")}`);
+const pct = (x: number) => `${fmt(x * 100, 0)}%`;
+
+function Spin() { return <span className="spin" aria-hidden />; }
+function Btn({ children, busy, busyLabel, onClick, primary, disabled, small, quiet }: { children: React.ReactNode; busy?: boolean; busyLabel?: string; onClick: () => void; primary?: boolean; disabled?: boolean; small?: boolean; quiet?: boolean }) {
   return (
-    <svg width="48" height="48" viewBox="0 0 48 48" aria-label={status}>
-      <circle cx="24" cy="24" r="19" stroke="rgba(15,23,42,.08)" strokeWidth="5" fill="none" />
-      <circle className="ring-arc" cx="24" cy="24" r="19" stroke={hue(status)} strokeWidth="5" fill="none" strokeLinecap="round" strokeDasharray={`${c * pct} ${c}`} transform="rotate(-90 24 24)" style={{ filter: `drop-shadow(0 1px 4px ${hue(status)}55)` }} />
+    <button className={`btn${primary ? " primary" : ""}${small ? " sm" : ""}${quiet ? " quiet" : ""}`} disabled={disabled || busy} onClick={onClick} aria-busy={busy}>
+      {busy && <Spin />}{busy ? busyLabel ?? children : children}
+    </button>
+  );
+}
+
+/* ---------- SSE over fetch ---------- */
+async function sse(url: string, init: RequestInit | undefined, on: (ev: string, data: Json) => void) {
+  const res = await fetch(url, init);
+  if (!res.ok || !res.body) throw new Error(`Request failed (${res.status})`);
+  const rd = res.body.getReader(); const dec = new TextDecoder(); let buf = "";
+  for (;;) {
+    const { done, value } = await rd.read(); if (done) break;
+    buf += dec.decode(value, { stream: true });
+    let i: number;
+    while ((i = buf.indexOf("\n\n")) >= 0) {
+      const block = buf.slice(0, i); buf = buf.slice(i + 2);
+      const ev = /^event: (.*)$/m.exec(block)?.[1]; const data = /^data: (.*)$/m.exec(block)?.[1];
+      if (ev && data) on(ev, JSON.parse(data));
+    }
+  }
+}
+
+export default function Page() {
+  const [snap, setSnap] = useState<Snap | null>(null);
+  const [trace, setTrace] = useState<Trace[]>([]);
+  const [busy, setBusy] = useState<string | null>(null); // action key currently running
+  const [err, setErr] = useState<{ msg: string; retry: () => void } | null>(null);
+  const [idea, setIdea] = useState(IDEA_A);
+  const [date, setDate] = useState("2026-12-07");
+  const [reply, setReply] = useState("");
+  const [audit, setAudit] = useState(false);
+  const [draft, setDraft] = useState<Json | null>(null);
+  const [edited, setEdited] = useState(false);
+  const traceRef = useRef<Trace[]>([]);
+
+  const pushTrace = useCallback((e: Trace) => {
+    const next = [...traceRef.current]; const i = next.findIndex((x) => x.id === e.id);
+    if (i >= 0) next[i] = e; else next.push(e);
+    traceRef.current = next; setTrace(next);
+  }, []);
+  const takeSnap = useCallback((s: Snap) => { setSnap(s); traceRef.current = s.trace; setTrace(s.trace); }, []);
+
+  useEffect(() => { fetch("/api/session").then((r) => r.json()).then(takeSnap).catch((e) => setErr({ msg: String(e.message ?? e), retry: () => location.reload() })); }, [takeSnap]);
+
+  // editable copy of the proposed plan (Gate 2)
+  const gate = snap?.pending ?? null;
+  const gateId = gate?.gateId;
+  useEffect(() => { if (gate?.kind === "APPROVE_PLAN") { setDraft(JSON.parse(JSON.stringify(gate.payload.plan))); setEdited(false); } else setDraft(null); }, [gateId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const run = useCallback(async (key: string, body: Json) => {
+    setBusy(key); setErr(null);
+    const go = () => run(key, body);
+    try {
+      await sse("/api/act", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }, (ev, d) => {
+        if (ev === "trace") pushTrace(d as Trace);
+        else if (ev === "snapshot") takeSnap(d as Snap);
+        else if (ev === "error") setErr({ msg: d.message, retry: go });
+      });
+    } catch (e) { setErr({ msg: (e as Error).message, retry: go }); }
+    setBusy(null);
+  }, [pushTrace, takeSnap]);
+
+  const replay = useCallback(async () => {
+    setBusy("replay"); setErr(null);
+    try {
+      await sse("/api/replay?ms=300", undefined, (ev, d) => {
+        if (ev === "trace") pushTrace(d as Trace);
+        if (ev === "tick") setSnap((s) => s && { ...s, day: d.day });
+        if (ev === "error") setErr({ msg: d.message, retry: replay });
+      });
+      const s = await (await fetch("/api/session")).json(); takeSnap(s);
+    } catch (e) { setErr({ msg: (e as Error).message, retry: replay }); }
+    setBusy(null);
+  }, [pushTrace, takeSnap]);
+
+  /* ---------- derive the current step ---------- */
+  const step = useMemo(() => {
+    if (!snap) return 0;
+    const k = snap.pending?.kind; const tr = snap.trade;
+    if (tr?.status === "TERMINATED") return snap.postMortem ? 8 : 7;
+    if (k === "CONFIRM_UNWIND") return 7;
+    if (k === "DECIDE_ALERT") return 6;
+    if (k === "APPROVE_PLAN") return 4;
+    if (snap.plan) return 5;
+    if (tr) return 3;
+    if (k === "CONFIRM_TICKET") return 2;
+    return 1;
+  }, [snap]);
+
+  const working = busy !== null;
+  const loading = working || !snap;
+  const lastReply = [...trace].reverse().find((t) => t.kind === "text");
+
+  /* ---------- editable plan helpers ---------- */
+  const normalised = () => {
+    if (!draft) return undefined;
+    const p = JSON.parse(JSON.stringify(draft)); const sum = p.pillars.reduce((s: number, x: Json) => s + x.weight, 0) || 1;
+    p.pillars.forEach((x: Json) => (x.weight = Math.round((x.weight / sum) * 10000) / 10000));
+    const diff = 1 - p.pillars.reduce((s: number, x: Json) => s + x.weight, 0); p.pillars[0].weight = Math.round((p.pillars[0].weight + diff) * 10000) / 10000;
+    return p;
+  };
+  const edit = (fn: (d: Json) => void) => { const d = JSON.parse(JSON.stringify(draft)); fn(d); setDraft(d); setEdited(true); };
+
+  /* ---------- the "now" panel ---------- */
+  const now = (() => {
+    if (!snap) return null;
+    const idle = busy === null;
+    switch (step) {
+      case 1: return {
+        title: "Describe your trade idea", why: "Write the view in your own words. The assistant turns it into a structured OTC ticket and checks it against booking rules before anything is booked.",
+        body: (
+          <>
+            <textarea aria-label="Trade idea" value={idea} onChange={(e) => setIdea(e.target.value)} />
+            <div className="chips" role="group" aria-label="Example ideas">{CHIPS.map((c) => <button key={c.label} className={`chip${idea === c.text ? " on" : ""}`} onClick={() => { setIdea(c.text); setDate(c.date); }}>{c.label}</button>)}</div>
+          </>
+        ),
+        action: <Btn primary busy={busy === "intake"} busyLabel="Building ticket…" disabled={!idea.trim() || !idle} onClick={() => run("intake", { action: "intake", text: idea, tradeDate: date })}>{date === "2026-12-07" ? "Send (Scenario A)" : "Send (Scenario B)"}</Btn>,
+      };
+      case 2: return { title: "Review the ticket", why: "Nothing is booked yet. Check legs, DV01 and clearing, then confirm to send it to the booking system.", action: <Btn primary busy={busy === "confirmTicket"} busyLabel="Booking…" disabled={!idle} onClick={() => run("confirmTicket", { action: "confirmTicket", gateId: snap.pending!.gateId })}>Confirm &amp; book</Btn> };
+      case 3: return { title: "Booking and drafting the plan", why: "The trade is booked. The assistant is turning your thesis into pillars with measurable indicators and thresholds.", action: <Btn primary busy busyLabel="Drafting plan…" onClick={() => {}}>Working</Btn> };
+      case 4: return { title: "Approve the monitoring plan", why: "These pillars and thresholds decide when you get alerted. Adjust weights or thresholds if you disagree, then approve to start monitoring.", action: <Btn primary busy={busy === "approvePlan"} busyLabel="Starting monitor…" disabled={!idle} onClick={() => run("approvePlan", { action: "approvePlan", gateId: snap.pending!.gateId, plan: edited ? normalised() : undefined })}>{edited ? "Approve edited plan" : "Approve plan"}</Btn> };
+      case 5: return {
+        title: "Monitoring the thesis", why: snap.day === 0 ? "Run the replay to watch the thesis day by day. It pauses when something needs your decision." : `Day ${snap.day} of ${snap.totalDays - 1}. The replay pauses when something needs your decision.`,
+        action: <Btn primary busy={busy === "replay"} busyLabel="Running replay…" disabled={!idle} onClick={replay}>Run replay</Btn>,
+        foot: "Replay uses historical-style sample data.",
+      };
+      case 6: { const a = snap.pending!.payload;
+        return { title: "An alert needs your decision", why: `${a.message} Tell the assistant what to do, in plain words: hold, reduce by a fraction, or unwind.`,
+          body: <input className="txt" aria-label="Your decision" placeholder='e.g. "unwind it" or "hold, I want to see one more week"' value={reply} onChange={(e) => setReply(e.target.value)} onKeyDown={(e) => e.key === "Enter" && reply.trim() && idle && (run("decide", { action: "decideAlert", gateId: snap.pending!.gateId, reply }), setReply(""))} />,
+          action: <><Btn primary busy={busy === "decide"} busyLabel="Sending…" disabled={!reply.trim() || !idle} onClick={() => { run("decide", { action: "decideAlert", gateId: snap.pending!.gateId, reply }); setReply(""); }}>Send</Btn>
+            {["Unwind it", "Hold"].map((q) => <Btn key={q} small quiet disabled={!idle} onClick={() => setReply(q === "Hold" ? "Hold, I want to see more" : "Take it off, unwind the whole position")}>{q}</Btn>)}</> };
+      }
+      case 7: if (snap.pending?.kind === "CONFIRM_UNWIND") return { title: "Confirm the unwind", why: `An offsetting package will close the position. Estimated realised P&L ${money(snap.pending.payload.realizedPnlEstimate)}. Confirm to book it.`, action: <Btn primary busy={busy === "confirmUnwind"} busyLabel="Unwinding…" disabled={!idle} onClick={() => run("confirmUnwind", { action: "confirmUnwind", gateId: snap.pending!.gateId })}>Confirm unwind</Btn> };
+        return { title: "Writing the post-mortem", why: "The position is closed. The assistant is writing up what happened.", action: <Btn primary busy busyLabel="Writing…" onClick={() => {}}>Working</Btn> };
+      default: return { title: "Done: review what was learned", why: "The post-mortem and lessons are saved to memory and will shape the next trade's monitoring plan.", action: <Btn primary busy={busy === "newTrade"} busyLabel="Resetting…" disabled={!idle} onClick={() => run("newTrade", { action: "newTrade" })}>New trade (keeps memory)</Btn> };
+    }
+  })();
+
+  /* ---------- recap ---------- */
+  const recap = snap && step === 8 ? (() => {
+    const crit = snap.alerts.filter((a) => a.severity === "CRITICAL").length;
+    const broken = snap.plan ? snap.plan.pillars.filter((p: Json) => snap.monitor?.pillars[p.pillarId] === "BROKEN").map((p: Json) => p.pillarId) : [];
+    const fixes = trace.filter((t) => t.title === "fix_ticket" && t.status === "done").length;
+    return { crit, broken, fixes, last: snap.lessons[snap.lessons.length - 1] };
+  })() : null;
+
+  return (
+    <>
+      {loading && <div className="topbar" role="progressbar" aria-label="Working"><i /></div>}
+      <header className="app">
+        <span className="name">OTC Trade Assistant</span><span className="desk">Rates desk · Klajdi B.</span><span className="spacer" />
+        <button className="link" onClick={() => setAudit(true)}>Audit log</button>
+        {snap && step > 1 && <button className="link" disabled={working} onClick={() => run("newTrade", { action: "newTrade" })}>New trade</button>}
+      </header>
+
+      <nav className="stepper" aria-label="Workflow">
+        {STEPS.map(([label, g], i) => { const n = i + 1; const cls = n < step ? "done" : n === step ? "cur" : "";
+          return <div key={label} className={`step ${cls}`} aria-current={n === step ? "step" : undefined}><span className="dot">{n < step ? "✓" : n}</span><span className="lbl">{label}</span>{g && <span className="gate">Gate</span>}</div>; })}
+      </nav>
+
+      <main>
+        {err && <div className="err" role="alert"><span>{err.msg}</span><Btn small onClick={err.retry}>Retry</Btn></div>}
+
+        {!snap ? <div className="card"><div className="skel" style={{ width: "40%" }} /><div className="skel" /><div className="skel" style={{ width: "70%" }} /></div> : now && (
+          <section className="now" aria-live="polite">
+            <div className="eyebrow">Step {step} of 8</div>
+            <div className="title">{now.title}</div>
+            <div className="why">{now.why}</div>
+            {"body" in now && now.body}
+            <div className="actions">{now.action}</div>
+            {"foot" in now && now.foot && <div className="foot">{now.foot}</div>}
+            {lastReply && step === 1 && <div className="muted">{lastReply.title}</div>}
+          </section>
+        )}
+
+        <div className="grid">
+          <div>
+            <section className="card" aria-label="Ticket">
+              <h2>Ticket {snap?.trade && <span className="badge ok">{snap.trade.status}</span>}</h2>
+              <TicketView snap={snap} gate={gate} working={working && !snap?.trade && !gate} />
+            </section>
+
+            <section className="card" aria-label="Thesis health">
+              <h2>Thesis health</h2>
+              <HealthView snap={snap} draft={draft} edit={edit} editable={step === 4 && !working} working={working && !snap?.plan} gate={gate} />
+            </section>
+          </div>
+
+          <div>
+            <section className="card" aria-label="Alerts">
+              <h2>Alerts</h2>
+              {!snap?.alerts.length ? <div className="empty">{step < 5 ? "Alerts will appear once monitoring starts." : "No alerts so far. The thesis is on track."}</div> :
+                [...snap.alerts].reverse().map((a) => (
+                  <div className="alert" key={a.alertId}>
+                    <span className={`sev ${a.severity}`}>{a.severity}</span> <span className="muted">day {a.day} · {a.date}</span>
+                    <div>{a.message}</div>
+                    <div className="muted">Health {fmt(a.healthScore, 0)} · P&amp;L {money(a.pnlUsd)} · suggested: {a.suggestedAction.toLowerCase()} (a suggestion, your call)</div>
+                    {a.evidence?.slice(0, 3).map((e: Json, i: number) => <div className="small muted" key={i}>• {e.text}</div>)}
+                    {a.pmResponse && <div className="small">You: “{a.pmResponse}”</div>}
+                  </div>))}
+            </section>
+
+            <section className="card" aria-label="Assistant activity">
+              <h2>Assistant activity</h2>
+              <div className="trace">
+                {!trace.length && <div className="empty">Nothing yet. Activity shows here as the assistant works.</div>}
+                {trace.filter((t) => plain(t)).map((t) => (
+                  <div className="tr" key={t.id}>
+                    <span className={`ic ${t.status === "failed" ? "failed" : t.kind === "gate" ? "gate" : t.kind === "user" ? "user" : "done"}`}>
+                      {t.status === "running" || t.status === "pending" ? <Spin /> : t.status === "failed" ? "!" : t.kind === "user" ? "›" : "✓"}
+                    </span>
+                    <div><div className="tt">{plain(t)}</div>{t.kind === "text" && null}</div>
+                    <span className="ms">{t.ms !== undefined && t.status !== "running" ? `${fmt(t.ms / 1000, 1)}s` : ""}</span>
+                  </div>))}
+                {busy && trace.at(-1)?.status === "done" && <div className="tr"><span className="ic"><Spin /></span><div className="tt muted">Working…</div><span /></div>}
+              </div>
+            </section>
+
+            {snap && step >= 7 && (
+              <section className="card recap" aria-label="Recap">
+                <h2>{step === 8 ? "Recap" : "Post-mortem"}</h2>
+                {snap.postMortem ? <p style={{ marginTop: 0 }}>{snap.postMortem}</p> : <div className="skel" />}
+                {recap && (
+                  <>
+                    <strong>What the assistant did</strong>
+                    <ul>
+                      <li>Built and checked the ticket{recap.fixes ? `, fixing ${recap.fixes} booking issue${recap.fixes > 1 ? "s" : ""} on its own` : ""}.</li>
+                      <li>Drafted {snap.plan?.pillars.length} thesis pillars you approved, then monitored {snap.totalDays > 0 ? "day by day" : ""}.</li>
+                      <li>Raised {recap.crit} critical alert{recap.crit === 1 ? "" : "s"}; you decided, and nothing was booked without your confirmation.</li>
+                    </ul>
+                    <strong>What it learned</strong>
+                    <ul>
+                      {recap.last ? <li>{recap.last.text}</li> : <li>No new lesson recorded.</li>}
+                      {Object.entries(snap.trust).filter(([, v]) => v !== 1).map(([k, v]) => <li key={k}>Now trusts <b>{k.replace("sentiment:", "news: ")}</b> {v > 1 ? "more" : "less"} ({fmt(v, 2)}×) when weighting future plans.</li>)}
+                    </ul>
+                    {snap.cards.slice(-2).map((c, ci) => <div className="note" key={`${c.cardId}-${ci}`}><strong>Memory check: </strong>{c.decision}<div className="muted">{c.rationale}</div></div>)}
+                    {recap.last && recap.last.scope !== "TEAM" && <div style={{ marginTop: 8 }}><Btn small busy={busy === "promote"} busyLabel="Sharing…" disabled={working} onClick={() => run("promote", { action: "promoteLesson", lessonId: recap.last.lessonId })}>Share lesson with the team</Btn></div>}
+                  </>
+                )}
+              </section>
+            )}
+          </div>
+        </div>
+      </main>
+
+      {audit && <Audit snap={snap} onClose={() => setAudit(false)} />}
+    </>
+  );
+}
+
+function TicketView({ snap, gate, working }: { snap: Snap | null; gate: Snap["pending"]; working: boolean }) {
+  const t: Json | null = snap?.trade?.ticket ?? (gate?.kind === "CONFIRM_TICKET" ? gate.payload : null);
+  if (!snap || working) return <><div className="skel" style={{ width: "50%" }} /><div className="skel" /><div className="skel" style={{ width: "80%" }} /></>;
+  if (!t) return <div className="empty">Your ticket appears here once you describe an idea.</div>;
+  return (
+    <>
+      <div className="muted" style={{ marginBottom: 6 }}>{t.template.replace("_", " ").toLowerCase()} · {t.direction.toLowerCase()} · {t.clearingVenue} · trade date {t.tradeDate} · {money(t.targetDv01)}/bp per leg</div>
+      <table className="t">
+        <thead><tr><th>Leg</th><th className="r">Notional</th><th className="r">Fixed</th><th>Effective → maturity</th><th className="r">DV01</th></tr></thead>
+        <tbody>{t.legs.map((l: Json) => (
+          <tr key={l.legId}><td><span className={l.payReceive === "PAY_FIXED" ? "pay" : "rec"}>{l.payReceive === "PAY_FIXED" ? "Pay" : "Receive"}</span> {l.tenorYears}y SOFR</td>
+            <td className="r">{money(l.notional).slice(1)}</td><td className="r">{l.fixedRate === null ? "at market" : `${fmt(l.fixedRate, 3)}%`}</td><td>{l.effective} → {l.maturity}</td><td className="r">{fmt(l.dv01, 0)}</td></tr>))}</tbody>
+      </table>
+      {t.defaultsApplied?.length > 0 && <div className="foot">Defaults applied: {t.defaultsApplied.join("; ")}</div>}
+    </>
+  );
+}
+
+function HealthView({ snap, draft, edit, editable, working, gate }: { snap: Snap | null; draft: Json | null; edit: (fn: (d: Json) => void) => void; editable: boolean; working: boolean; gate: Snap["pending"] }) {
+  const plan: Json | null = draft ?? snap?.plan ?? null;
+  if (!snap || working) return <><div className="skel" style={{ width: "40%" }} /><div className="skel" /><div className="skel" style={{ width: "75%" }} /></>;
+  if (!plan) return <div className="empty">The monitoring plan appears here after the trade is booked.</div>;
+  const m = snap.monitor;
+  const changes: Json[] = gate?.kind === "APPROVE_PLAN" ? gate.payload.weightChanges ?? [] : [];
+  return (
+    <>
+      {m && <div className="health"><span className="big" style={{ color: m.health < 50 ? "var(--bad)" : m.health < 80 ? "var(--warn)" : "var(--ok)" }}>{fmt(m.health, 0)}</span><span className="muted">health score · day {snap.day}</span></div>}
+      {m && <Chart snap={snap} />}
+      {plan.pillars.map((p: Json, pi: number) => {
+        const st = m?.pillars?.[p.pillarId] ?? "INTACT"; const ch = changes.find((c) => c.index === pi);
+        return (
+          <div className="pillar" key={p.pillarId}>
+            <span className={`pd ${st}`} title={st} />
+            <div><div className="nm">{p.statement}</div>
+              <div className="stmt">{p.indicators.map((i: Json) => i.rationale).join(" · ")}</div>
+              {editable && p.indicators.filter((i: Json) => i.rule.type !== "sentiment").map((i: Json, ii: number) => (
+                <div className="small muted" key={i.indicatorId} style={{ marginTop: 4 }}>{(i.catalogKey ?? "").replace(/_/g, " ").toLowerCase()} {i.rule.op}{" "}
+                  <input className="num" aria-label="Threshold" type="number" step="any" value={i.rule.value} onChange={(e) => edit((d) => (d.pillars[pi].indicators[ii].rule.value = Number(e.target.value)))} /></div>))}
+              {ch && Math.abs(ch.after - ch.before) > 0.001 && <div className="small muted">Weight adjusted from {pct(ch.before)} by what memory learned.</div>}
+            </div>
+            <div style={{ textAlign: "right" }}>
+              {editable ? <><input className="num" aria-label="Weight %" type="number" min={1} max={100} value={Math.round(p.weight * 100)} onChange={(e) => edit((d) => (d.pillars[pi].weight = Math.max(0.01, Number(e.target.value) / 100)))} /> %</> : <><div className="bar"><i style={{ width: pct(p.weight) }} /></div><div className="small muted">{pct(p.weight)} · {st.toLowerCase()}</div></>}
+            </div>
+          </div>);
+      })}
+      <div className="foot">Limits: stop {fmt(plan.limits.stopLossBp, 0)}bp on 2s10s · stop {money(plan.limits.stopLossUsd)} · target {money(plan.limits.takeProfitUsd)} · review {plan.limits.reviewDate}</div>
+    </>
+  );
+}
+
+function Chart({ snap }: { snap: Snap }) {
+  const pts = snap.series.filter((p) => p.spread !== null) as { day: number; spread: number }[];
+  if (pts.length < 2) return null;
+  const W = 520, H = 110, P = 6; const entry = snap.entrySpread ?? pts[0].spread; const stop = snap.stopBp !== null ? entry + snap.stopBp : null;
+  const ys = [...pts.map((p) => p.spread), entry, ...(stop !== null ? [stop] : [])]; const lo = Math.min(...ys) - 3, hi = Math.max(...ys) + 3;
+  const x = (d: number) => P + (d / Math.max(1, snap.totalDays - 1)) * (W - 2 * P); const y = (v: number) => H - P - ((v - lo) / (hi - lo)) * (H - 2 * P);
+  return (
+    <svg viewBox={`0 0 ${W} ${H}`} width="100%" role="img" aria-label="2s10s spread since entry" style={{ display: "block", marginBottom: 6 }}>
+      <line x1={P} x2={W - P} y1={y(entry)} y2={y(entry)} stroke="#9ca3af" strokeDasharray="3 3" />
+      {stop !== null && <line x1={P} x2={W - P} y1={y(stop)} y2={y(stop)} stroke="#b91c1c" strokeDasharray="3 3" />}
+      <polyline fill="none" stroke="#1d4ed8" strokeWidth="1.6" points={pts.map((p) => `${x(p.day)},${y(p.spread)}`).join(" ")} />
+      {snap.alerts.map((a) => { const p = pts.find((q) => q.day === a.day); return p ? <circle key={a.alertId} cx={x(p.day)} cy={y(p.spread)} r="3.5" fill={a.severity === "CRITICAL" ? "#b91c1c" : a.severity === "WARN" ? "#d97706" : "#047857"} /> : null; })}
+      <text x={W - P} y={y(entry) - 3} fontSize="9" fill="#6b7280" textAnchor="end">entry {fmt(entry, 0)}bp</text>
+      {stop !== null && <text x={W - P} y={y(stop) - 3} fontSize="9" fill="#b91c1c" textAnchor="end">stop {fmt(stop, 0)}bp</text>}
     </svg>
   );
 }
 
-export default function Page() {
-  const [s, setS] = useState<Snap>(null);
-  const [text, setText] = useState(PROMPT);
-  const [scn, setScn] = useState<"A" | "B">("A");
-  const [reply, setReply] = useState("take it off");
-  const [err, setErr] = useState<string | null>(null);
-  const [audit, setAudit] = useState(false);
-  const [running, setRunning] = useState(false);
-  const refresh = useCallback(async () => setS(await (await fetch("/api/session")).json()), []);
-  useEffect(() => { refresh(); }, [refresh]);
-
-  const act = async (body: unknown) => {
-    setErr(null);
-    const r = await fetch("/api/session", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-    const j = await r.json();
-    if (j.error) setErr(typeof j.error === "string" ? j.error : JSON.stringify(j.error));
-    else { setS(j); if (j.result?.kind === "clarify") setErr(`The agent needs one thing first: ${j.result.question}`); }
-  };
-  const replay = () => {
-    setRunning(true);
-    const es = new EventSource("/api/replay?ms=300");
-    es.addEventListener("tick", () => refresh());
-    es.addEventListener("done", () => { es.close(); setRunning(false); refresh(); });
-    es.onerror = () => { es.close(); setRunning(false); };
-  };
-
-  const pending = s?.pending;
-  const ticket = pending?.kind === "CONFIRM_TICKET" ? pending.payload : s?.trade?.ticket;
-  const pillars = s?.plan?.pillars ?? (pending?.kind === "APPROVE_PLAN" ? pending.payload.plan.pillars : []);
-  const lastAlert = s?.alerts?.[s.alerts.length - 1];
-  const health = s?.monitor?.health;
-  const hc = health === undefined ? "var(--ink-3)" : health < 40 ? "var(--bad)" : health < 70 ? "var(--warn)" : "var(--ok)";
-  const trade = s?.trade;
-  const ended = trade?.status === "TERMINATED";
-
+function Audit({ snap, onClose }: { snap: Snap | null; onClose: () => void }) {
+  const rows = snap?.audit ?? [];
   return (
     <>
-      <div className="backdrop" aria-hidden>
-        <div className="orb o1" /><div className="orb o2" /><div className="orb o3" /><div className="orb o4" />
-      </div>
-
-      <main className="stage">
-        <header className="bar glass">
-          <span className="brand">OTC Trading Assistant</span>
-          <span className="pill sim">SIMULATED</span>
-          <span className="stats">
-            <span>day <b>{s?.day ?? 0}</b></span>
-            <span>health <b>{health ?? "-"}</b></span>
-            {s && Object.entries(s.providers).map(([k, v]: any) => {
-              const live = !/^(mock|in-memory|local)/.test(v);
-              return <span key={k} className={`prov ${live ? "live" : "mock"}`} title={String(v)}><i />{k} {live ? "live" : "mock"}</span>;
-            })}
-            {s?.llmServed?.length ? <span title="Model that served the latest LLM call">last call: <b>{s.llmServed[s.llmServed.length - 1].label}</b></span> : null}
-          </span>
-          <span className="spacer" />
-          <button className="ghost" onClick={() => setAudit(true)}>Audit log · {s?.audit?.length ?? 0}</button>
-          <button className="ghost" onClick={() => act({ action: "newTrade" })}>New trade (keep memory)</button>
-        </header>
-
-        <div className="panes">
-          <section className="pane glass pane-main">
-            <div className="col">
-              <div className="sec">
-                <h2>Intake</h2>
-                <textarea rows={5} value={text} onChange={(e) => setText(e.target.value)} />
-                <div className="row" style={{ marginTop: 12 }}>
-                  <div className="seg" role="tablist" aria-label="Scenario">
-                    <button className={scn === "A" ? "on" : ""} onClick={() => setScn("A")}>Scenario A</button>
-                    <button className={scn === "B" ? "on" : ""} onClick={() => setScn("B")}>Scenario B · Dec 23</button>
-                  </div>
-                  <button className="primary" onClick={() => act(scn === "A" ? { action: "intake", text } : { action: "intake", text, tradeDate: "2026-12-23" })}>
-                    {scn === "A" ? "Send (Scenario A)" : "Send as Dec 23 (Scenario B)"}
-                  </button>
-                </div>
-                {err && <div className="err">{err}</div>}
-              </div>
-
-              <div className="sec">
-                <h2>Ticket {trade ? <span className="tag">{trade.tradeId} <span className={`status ${trade.status}`}>{trade.status}</span></span> : pending?.kind === "CONFIRM_TICKET" ? <span className="tag">preview</span> : null}</h2>
-                {ticket ? (
-                  <>
-                    <div className="legs">
-                      {ticket.legs.map((l: any) => (
-                        <div className="leg" key={l.legId}>
-                          <span className={`dir ${l.payReceive === "PAY_FIXED" ? "pay" : "rec"}`}>{l.payReceive === "PAY_FIXED" ? "PAY" : "RECEIVE"}</span>
-                          <div>
-                            <div className="main">{l.tenorYears}y SOFR · {l.fixedRate}%</div>
-                            <div className="meta">effective {l.effective} · {l.calendar}</div>
-                          </div>
-                          <div className="num">${fmt(l.notional)}<small>DV01 {fmt(l.dv01)}</small></div>
-                        </div>
-                      ))}
-                    </div>
-                    <div className="muted" style={{ marginTop: 8 }}>Defaults: {ticket.defaultsApplied.join(" · ")}</div>
-                  </>
-                ) : <div className="empty">Send the PM prompt to build a ticket.</div>}
-              </div>
-            </div>
-
-            <div className="col">
-              <div className="sec">
-                <h2>Thesis pillars</h2>
-                {pillars.length ? (
-                  <>
-                    <div className="health">
-                      <span className="big" style={{ color: hc }}>{health ?? "-"}</span>
-                      <span className="muted">thesis health</span>
-                      <span className="spacer" />
-                      {s?.plan && !ended && <button className="primary" disabled={running || !!pending} onClick={replay} style={{ opacity: running || pending ? .5 : 1 }}>{running ? "Replaying…" : "Run replay"}</button>}
-                    </div>
-                    <div className="pillars" style={{ marginTop: 12 }}>
-                      {pillars.map((p: any, i: number) => {
-                        const st = s?.monitor?.pillars?.[p.pillarId] ?? "INTACT";
-                        return (
-                          <div className="pillar" key={p.pillarId} style={{ animationDelay: `${i * 70}ms` }}>
-                            <Ring status={st} />
-                            <div>
-                              <div className="name">{short(p.pillarId)}</div>
-                              <div className="st" style={{ color: st === "INTACT" ? undefined : hue(st) }}>{st.toLowerCase()}</div>
-                            </div>
-                            <div className="w">{Math.round(p.weight * 100)}%</div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </>
-                ) : <div className="empty">Pillars appear once the ticket is booked.</div>}
-              </div>
-
-              {s?.postMortem && (
-                <div className="sec" style={{ animation: "rise .6s var(--ease) both" }}>
-                  <h2>Post-mortem</h2>
-                  <div className="postmortem">{s.postMortem}</div>
-                </div>
-              )}
-            </div>
-          </section>
-
-          <aside className="pane glass">
-            <div className="sec">
-              <h2>Alerts</h2>
-              {s?.alerts?.length ? (
-                <div className="timeline">
-                  {[...s.alerts].reverse().map((a: any) => (
-                    <div key={a.alertId} className={`ev ${a.severity}`}>
-                      <div className="head"><span className="sev">{a.severity}</span><span className="muted">day {a.day} · {a.date}</span></div>
-                      <div className="msg">{a.message}</div>
-                      {a.evidence.map((e: any, i: number) => (
-                        <div key={i} className="evid">· {e.text} {e.url && <a href={e.url} target="_blank" rel="noreferrer">{e.source}</a>}</div>
-                      ))}
-                      <div className="muted" style={{ marginTop: 3 }}>P&amp;L {money(a.pnlUsd)} · DV01 {fmt(a.dv01)} · health {a.healthScore} · suggestion: {a.suggestedAction}</div>
-                    </div>
-                  ))}
-                </div>
-              ) : <div className="empty">Quiet. Alerts will flow in here during replay.</div>}
-            </div>
-
-            <div className="sec">
-              <h2>Memory <span className="tag">Cognee</span></h2>
-              <div className="trust">
-                {s && Object.keys(s.trust).length ? Object.entries(s.trust).map(([k, v]: any) => (
-                  <span key={k} className={`chip ${v > 1 ? "up" : v < 1 ? "down" : ""}`}>{k.replace(/^sentiment:/, "news: ").replace(/_/g, " ").toLowerCase()} {v > 1 ? "▲" : v < 1 ? "▼" : ""} {v}</span>
-                )) : <span className="empty">No lessons yet. Trust updates after the first post-mortem.</span>}
-              </div>
-              {s?.lessons?.map((l: any) => (
-                <div key={l.lessonId} className="note">
-                  <div className="k">{l.scope} lesson · {l.lessonId}</div>
-                  {l.text}
-                  {l.scope !== "team" && <div style={{ marginTop: 6 }}><button className="small" onClick={() => act({ action: "promoteLesson", lessonId: l.lessonId })}>Promote to team</button></div>}
-                </div>
-              ))}
-              {s?.cards?.map((c: any) => (
-                <div key={c.cardId} className="note conflict">
-                  <div className="k">Conflict resolved · {c.kind.replace(/_/g, " ").toLowerCase()}</div>
-                  <div>{c.decision}</div>
-                  <div className="muted">{c.sides[0].label} vs {c.sides[1].label}. {c.rationale}</div>
-                </div>
-              ))}
-            </div>
-          </aside>
-        </div>
-      </main>
-
-      {pending && <div className="scrim" />}
-      {pending && (
-        <div className="sheet glass" key={pending.gateId} role="dialog" aria-label={pending.kind}>
-          <div className="grab" />
-          {pending.kind === "CONFIRM_TICKET" && (<>
-            <div className="step">Gate 1 of 3</div><div className="t">Confirm ticket</div>
-            <p className="sub">The agent will book this package in the mock OMS and fix any validation errors it can on its own.</p>
-            <button className="primary" onClick={() => act({ action: "confirmTicket", gateId: pending.gateId })}>Confirm &amp; book</button></>)}
-          {pending.kind === "APPROVE_PLAN" && (<>
-            <div className="step">Gate 2 of 3</div><div className="t">Approve monitoring plan</div>
-            <p className="sub">Pillar weights after learned trust: {pending.payload.weightChanges.map((c: any) => `${Math.round(c.before * 100)}→${Math.round(c.after * 100)}%`).join("  ·  ")}</p>
-            {pending.payload.plan.missingSeries.map((m: string) => <p key={m} className="muted" style={{ marginTop: -8 }}>⚠ {m}</p>)}
-            <button className="primary" onClick={() => act({ action: "approvePlan", gateId: pending.gateId })}>Approve plan</button></>)}
-          {pending.kind === "DECIDE_ALERT" && (<>
-            <div className="step">Gate 3 of 3</div><div className="t">{lastAlert?.severity} alert, your call</div>
-            <p className="sub">Agent suggestion: {pending.payload.suggestedAction}. Reply in plain words, e.g. “take it off”, “hold”, “cut half”.</p>
-            <div className="row" style={{ flexWrap: "nowrap" }}>
-              <input value={reply} onChange={(e) => setReply(e.target.value)} onKeyDown={(e) => e.key === "Enter" && act({ action: "decideAlert", gateId: pending.gateId, reply })} />
-              <button className="primary" onClick={() => act({ action: "decideAlert", gateId: pending.gateId, reply })}>Send</button>
-            </div></>)}
-          {pending.kind === "CONFIRM_UNWIND" && (<>
-            <div className="step">Confirm</div><div className="t">Unwind with an offsetting trade</div>
-            <p className="sub">Realized P&amp;L estimate {money(pending.payload.realizedPnlEstimate)}</p>
-            <button className="primary" onClick={() => act({ action: "confirmUnwind", gateId: pending.gateId })}>Confirm unwind</button></>)}
-        </div>
-      )}
-
-      {audit && (
-        <>
-          <div className="drawer-scrim" onClick={() => setAudit(false)} />
-          <aside className="drawer glass">
-            <div className="row" style={{ justifyContent: "space-between", marginBottom: 6 }}>
-              <h2 style={{ margin: 0 }}>Audit log <span className="tag">append-only</span></h2>
-              <button className="ghost" onClick={() => setAudit(false)}>Close</button>
-            </div>
-            {s?.audit?.map((a: any, i: number) => (
-              <div className="au" key={i}>
-                <span className="ts">{a.ts.slice(11, 19)}</span>
-                <div>
-                  <span className="a">{a.action}</span><span className={`actor ${a.actor}`}>{a.actor}</span>
-                  <div className="r">{a.rationale}</div>
-                  {a.promptHash && <div className="h">prompt {a.promptHash}</div>}
-                </div>
-              </div>
-            ))}
-          </aside>
-        </>
-      )}
+      <div className="drawer-bg" onClick={onClose} />
+      <aside className="drawer" role="dialog" aria-label="Audit log">
+        <div style={{ display: "flex", alignItems: "center" }}><h2 style={{ margin: 0 }}>Audit log</h2><span className="spacer" /><button className="link" onClick={onClose}>Close</button></div>
+        <div className="muted" style={{ margin: "6px 0 10px" }}>Every decision, by you or the assistant, with its reason. Append-only.</div>
+        {!rows.length && <div className="empty">No events yet.</div>}
+        {rows.map((a, i) => (
+          <div className="au" key={i}>
+            <div><span className="a">{a.action}</span><span className="who">{a.actor === "PM" ? "You" : a.actor === "AGENT" ? "Assistant" : "System"} · {new Date(a.ts).toLocaleTimeString()}</span></div>
+            <div>{a.rationale}</div>
+            <details><summary>Technical details</summary>
+              {a.promptHash && <div>prompt {a.promptHash}</div>}
+              <pre>{JSON.stringify({ inputs: a.inputs, result: a.result }, null, 1)}</pre></details>
+          </div>))}
+      </aside>
     </>
   );
 }

@@ -23,7 +23,7 @@ describe("GeminiLlm (REST v1beta generateContent)", () => {
   it("retries 503 then succeeds; gives up after N tries", async () => {
     let n = 0;
     vi.stubGlobal("fetch", vi.fn(async () => (n++ < 2 ? new Response("high demand", { status: 503 }) : ok("{}"))));
-    expect(await new GeminiLlm("K", "m", { baseDelayMs: 1 }).complete("intake", "s", "u")).toBe("{}");
+    expect(await new GeminiLlm("K", "m", { baseDelayMs: 1, retries: 3 }).complete("intake", "s", "u")).toBe("{}");
     expect(n).toBe(3);
     vi.stubGlobal("fetch", vi.fn(async () => new Response("x", { status: 503 })));
     await expect(new GeminiLlm("K", "m", { baseDelayMs: 1, retries: 2 }).complete("intake", "s", "u")).rejects.toThrow(/unavailable after 2/);

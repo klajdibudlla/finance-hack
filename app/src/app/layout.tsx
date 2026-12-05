@@ -1,5 +1,5 @@
 import "./globals.css";
-export const metadata = { title: "OTC Trading Assistant (SIMULATED)" };
+export const metadata = { title: "OTC Trade Assistant" };
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en">

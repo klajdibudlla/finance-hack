@@ -3,31 +3,36 @@ import { MockOms } from "../lib/booking";
 import { computeFromEnv } from "../lib/compute";
 import { llmFromEnv, MockLlm } from "../lib/llm";
 import { AgentMemory, cogneeFromEnv } from "../lib/memory";
-import { MemoryRepo, repoFromEnv, type Repo } from "../lib/store";
+import { repoFromEnv, type Repo } from "../lib/store";
 import { Orchestrator } from "../lib/orchestrator";
+import { AgentSession, GeminiAgentModel, ModelChain, ScriptedAgentModel, type AgentModel } from "../lib/agent";
 import { generateScenarioA, SCENARIO_A, type Tick } from "../fixtures/scenarioA";
 import { INTAKE_A, plan, POST_MORTEM_A } from "../fixtures/scenarioA.llm";
 
-type Session = { orch: Orchestrator; repo: Repo; ticks: Tick[]; day: number; memory: AgentMemory };
-const g = globalThis as unknown as { __otc?: Promise<Session> };
+export type Session = { orch: Orchestrator; agent: AgentSession; repo: Repo; ticks: Tick[]; day: number; memory: AgentMemory };
+const g = globalThis as unknown as { __otc?: Promise<Session>; __otcRepo?: Repo };
 
-const dbState = globalThis as unknown as { __otcRepo?: Repo };
+const geminiModels = (e = process.env) =>
+  e.LLM_PROVIDER === "gemini" && e.GEMINI_API_KEY
+    ? [e.GEMINI_MODEL || "gemini-3.5-flash-lite", e.GEMINI_FALLBACK_MODEL].filter((m, i, a): m is string => !!m && a.indexOf(m) === i)
+    : [];
 
 export function providers() {
   const e = process.env;
+  const models = geminiModels(e);
   return {
-    llm: e.LLM_PROVIDER === "gemini" && e.GEMINI_API_KEY ? `gemini:${e.GEMINI_MODEL || "gemini-3.8-flash"}${e.GEMINI_FALLBACK_MODEL ? ` (fallback ${e.GEMINI_FALLBACK_MODEL}, then mock)` : " (fallback mock)"}` : e.LLM_PROVIDER === "xai" && e.XAI_API_KEY ? "xai" : "mock",
-    db: (dbState.__otcRepo as { status?: string } | undefined)?.status ?? (e.MONGODB_URI ? "mongo (connecting)" : "in-memory"),
+    llm: models.length ? `gemini:${models[0]}${models[1] ? ` (fallback ${models[1]}, then mock)` : " (fallback mock)"}` : "mock",
+    db: (g.__otcRepo as { status?: string } | undefined)?.status ?? (e.MONGODB_URI ? "mongo (connecting)" : "in-memory"),
     memory: e.MEMORY_PROVIDER === "cognee" && e.COGNEE_API_KEY ? "cognee-cloud" : "mock",
-    compute: e.COMPUTE_PROVIDER === "archil" && e.ARCHIL_API_KEY ? "archil" : "local",
+    compute: "local",
   };
 }
 
 async function create(memory?: AgentMemory): Promise<Session> {
   const { ticks, headlines } = generateScenarioA();
   const repo = await repoFromEnv();
-  dbState.__otcRepo = repo;
-  for (const h of headlines) await repo.insert("news", { ...h });
+  g.__otcRepo = repo;
+  for (const h of headlines) await repo.upsert("news", "newsId", h.newsId, { ...h });
   const mock = new MockLlm({
     intake: INTAKE_A,
     thesis: (u) => { const j = JSON.parse(u); return plan(j.tradeId, j.reviewDate); },
@@ -36,7 +41,9 @@ async function create(memory?: AgentMemory): Promise<Session> {
   const chain = llmFromEnv(mock);
   const mem = memory ?? new AgentMemory(cogneeFromEnv(), { agentId: "otc-1", userId: "klajdi", teamId: "rates-desk" });
   const orch = new Orchestrator({ llm: chain.primary, llmFallbacks: chain.fallbacks, repo, oms: new MockOms(), compute: computeFromEnv(), memory: mem, entryTick: ticks[0], headlines, now: () => new Date().toISOString() });
-  return { orch, repo, ticks, day: 0, memory: mem };
+  const models: AgentModel[] = [...geminiModels().map((m) => new GeminiAgentModel(process.env.GEMINI_API_KEY!, m)), new ScriptedAgentModel()];
+  const agent = new AgentSession(orch, new ModelChain(models));
+  return { orch, agent, repo, ticks, day: 0, memory: mem };
 }
 
 export function session() {

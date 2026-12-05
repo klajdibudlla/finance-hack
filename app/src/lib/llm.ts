@@ -92,11 +92,11 @@ export class GeminiLlm implements LlmClient {
     private opts: { retries?: number; timeoutMs?: number; baseDelayMs?: number; endpoint?: string } = {},
   ) {}
   async complete(task: LlmTask, system: string, user: string) {
-    const { retries = 3, timeoutMs = 25_000, baseDelayMs = 700, endpoint = "https://generativelanguage.googleapis.com/v1beta" } = this.opts;
+    const { retries = 2, timeoutMs = 8_000, baseDelayMs = 400, endpoint = "https://generativelanguage.googleapis.com/v1beta" } = this.opts;
     const body = JSON.stringify({
       systemInstruction: { parts: [{ text: system }] },
       contents: [{ role: "user", parts: [{ text: user }] }],
-      generationConfig: { temperature: task === "intake" || task === "pm_reply" ? 0 : 0.2, responseMimeType: "application/json", maxOutputTokens: 4096 },
+      generationConfig: { temperature: task === "intake" || task === "pm_reply" ? 0 : 0.2, responseMimeType: "application/json", maxOutputTokens: 4096, ...thinkingConfig(this.model) },
     });
     let lastErr = "";
     for (let attempt = 0; attempt < retries; attempt++) {
@@ -127,6 +127,8 @@ export class GeminiLlm implements LlmClient {
   }
 }
 class GeminiFatal extends Error {}
+/** Lite models accept thinkingLevel 'minimal' (thinkingBudget 0 is rejected); skip it for others. */
+export const thinkingConfig = (model: string) => (/lite/i.test(model) ? { thinkingConfig: { thinkingLevel: "minimal" } } : {});
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 export const stripFence = (t: string) => t.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
 
@@ -135,7 +137,7 @@ export interface LlmChain { primary: LlmClient; fallbacks: LlmClient[] }
 /** LLM_PROVIDER=gemini -> Gemini primary model, then fallback model, then the deterministic mock. Never crashes the demo. */
 export function llmFromEnv(mock: LlmClient, env: Record<string, string | undefined> = process.env): LlmChain {
   if (env.LLM_PROVIDER === "gemini" && env.GEMINI_API_KEY) {
-    const models = [env.GEMINI_MODEL || "gemini-3.8-flash", env.GEMINI_FALLBACK_MODEL].filter((m, i, a): m is string => !!m && a.indexOf(m) === i);
+    const models = [env.GEMINI_MODEL || "gemini-3.5-flash-lite", env.GEMINI_FALLBACK_MODEL].filter((m, i, a): m is string => !!m && a.indexOf(m) === i);
     const [first, ...rest] = models.map((m) => new GeminiLlm(env.GEMINI_API_KEY!, m));
     return { primary: first, fallbacks: [...rest, mock] };
   }

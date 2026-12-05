@@ -6,7 +6,7 @@ import type { MongoClient, Db } from "mongodb";
 import { AuditEvent } from "./schemas";
 import { cosine, embed, EMBED_DIMS } from "./embed";
 
-export const COLLECTIONS = ["trades", "statuses", "plans", "observations", "alerts", "audit", "news", "lessons", "resolutions"] as const;
+export const COLLECTIONS = ["trades", "statuses", "plans", "observations", "alerts", "audit", "news", "lessons", "resolutions", "notes"] as const;
 export type Collection = (typeof COLLECTIONS)[number];
 
 export interface NewsDoc { newsId: string; date: string; source: string; url: string; text: string; embedding?: number[] }

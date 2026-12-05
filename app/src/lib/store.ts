@@ -108,6 +108,41 @@ export class MongoRepo implements Repo {
   }
 }
 
+/**
+ * Wraps Mongo with an in-memory fallback that heals: if Atlas is unreachable it serves from memory and retries the
+ * connection (at most every `retryMs`) on later calls, so a failed connection is never cached forever.
+ */
+export class ResilientRepo implements Repo {
+  private inner: Repo = new MemoryRepo();
+  private mongo: MongoRepo | null = null;
+  private lastAttempt = 0;
+  status = "mongo (connecting)";
+  constructor(private uri: string, private retryMs = 30_000) {}
+
+  private mask(m: string) { return m.split(this.uri).join("<URI>").replace(/\/\/[^\s@/]+:[^\s@]+@/g, "//***@").slice(0, 120); }
+  async ensure() {
+    if (this.mongo) return;
+    if (this.lastAttempt && Date.now() - this.lastAttempt < this.retryMs) return;
+    this.lastAttempt = Date.now();
+    try {
+      this.mongo = await MongoRepo.connect(this.uri);
+      this.inner = this.mongo;
+      this.status = "mongo";
+    } catch (e) {
+      this.status = `in-memory (mongo failed: ${this.mask((e as Error).message)})`;
+    }
+  }
+  async insert(col: Exclude<Collection, "audit">, doc: Record<string, unknown>) { await this.ensure(); return this.inner.insert(col, doc); }
+  async upsert(col: Exclude<Collection, "audit">, key: string, kv: string, doc: Record<string, unknown>) { await this.ensure(); return this.inner.upsert(col, key, kv, doc); }
+  async find(col: Collection, f: Record<string, unknown>) { await this.ensure(); return this.inner.find(col, f); }
+  async appendAudit(ev: AuditEvent) { await this.ensure(); return this.inner.appendAudit(ev); }
+  async auditFor(t: string | null) { await this.ensure(); return this.inner.auditFor(t); }
+  async matchNews(st: string, k: number, d?: string) { await this.ensure(); return this.inner.matchNews(st, k, d); }
+}
+
 export async function repoFromEnv(env = process.env): Promise<Repo> {
-  return env.MONGODB_URI ? MongoRepo.connect(env.MONGODB_URI) : new MemoryRepo();
+  if (!env.MONGODB_URI) return new MemoryRepo();
+  const r = new ResilientRepo(env.MONGODB_URI);
+  await r.ensure();
+  return r;
 }

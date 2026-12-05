@@ -59,7 +59,7 @@ export class MongoRepo implements Repo {
   private constructor(private client: MongoClient, private db: Db) {}
   static async connect(uri: string, dbName = process.env.MONGODB_DB ?? "otc_assistant") {
     const { MongoClient } = await import("mongodb");
-    const client = new MongoClient(uri);
+    const client = new MongoClient(uri, { serverSelectionTimeoutMS: 3500, connectTimeoutMS: 3500, socketTimeoutMS: 10000 });
     await client.connect();
     const repo = new MongoRepo(client, client.db(dbName));
     await repo.ensureIndexes();
@@ -117,13 +117,21 @@ export class ResilientRepo implements Repo {
   private mongo: MongoRepo | null = null;
   private lastAttempt = 0;
   status = "mongo (connecting)";
-  constructor(private uri: string, private retryMs = 30_000) {}
+  private connecting: Promise<void> | null = null;
+  constructor(private uri: string, private retryMs = 60_000) {}
 
   private mask(m: string) { return m.split(this.uri).join("<URI>").replace(/\/\/[^\s@/]+:[^\s@]+@/g, "//***@").slice(0, 120); }
   async ensure() {
     if (this.mongo) return;
+    if (this.connecting) { if (this.lastAttempt) return; return this.connecting; }
     if (this.lastAttempt && Date.now() - this.lastAttempt < this.retryMs) return;
+    const first = !this.lastAttempt;
     this.lastAttempt = Date.now();
+    this.connecting = this.connectOnce().finally(() => { this.connecting = null; });
+    // Only the very first attempt blocks (bounded by the 3.5s driver timeouts); retries run in the background.
+    if (first) return this.connecting;
+  }
+  private async connectOnce() {
     try {
       this.mongo = await MongoRepo.connect(this.uri);
       this.inner = this.mongo;

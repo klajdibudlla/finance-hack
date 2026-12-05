@@ -264,7 +264,7 @@ export default function Page() {
           <div>
             <section className="card" aria-label="Alerts">
               <h2>Alerts</h2>
-              {!snap?.alerts.length ? <div className="empty">{step < 5 ? "Alerts will appear once monitoring starts." : "No alerts so far. The thesis is on track."}</div> :
+              {!snap?.alerts.length ? busy !== null ? <><div className="skel" style={{ width: "60%" }} /><div className="skel" /><div className="skel" style={{ width: "80%" }} /></> : <div className="empty">{step < 5 ? "Alerts will appear once monitoring starts." : "No alerts so far. The thesis is on track."}</div> :
                 [...snap.alerts].reverse().map((a) => (
                   <div className="alert" key={a.alertId}>
                     <span className={`sev ${a.severity}`}>{a.severity}</span> <span className="muted">day {a.day} · {a.date}</span>

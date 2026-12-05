@@ -8,7 +8,7 @@ make test    # Vitest: pricing, DV01 weights, booking validation, rules, LLM wra
 make demo    # http://localhost:3000, runs with no keys (all providers mocked)
 ```
 
-Copy `app/.env.example` to `app/.env.local` to switch on xAI, MongoDB Atlas, Cognee Cloud, Archil.
+Copy `app/.env.example` to `app/.env.local` to switch on Gemini, MongoDB Atlas and Cognee Cloud.
 Everything is simulated: no real broker, OMS or money.
 
 ## Deploy to Vercel

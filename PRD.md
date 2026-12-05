@@ -1,8 +1,8 @@
-# PRD: OTC Trading Assistant (SIMULATED)
+# PRD: OTC Trade Assistant (simulated market data)
 
 tokens& Agentic Finance Hack, NYC, Sat Dec 5 2026. Submissions are due at 4:30 PM ET and finalist demos start at 5:00 PM ET.
 The event theme is "Agents bold enough to act and safe enough to trust."
-Source: Eli Carter's build spec (Dec 5). Klajdi's decisions override it on the stack (all TypeScript, MongoDB, Cognee, Archil, Coder, liquid-glass UI).
+Source: Eli Carter's build spec (Dec 5). Klajdi's decisions override it on the stack (all TypeScript, MongoDB, Cognee, Gemini, Coder, liquid-glass UI).
 
 ## 1. Problem and user
 An OTC rates PM at a hedge fund relies on a human trading assistant to book trades, watch the thesis, flag breaks and take trades off. This agent does that job for the whole life of the trade. **The agent proposes and the PM confirms. Nothing changes state without a PM gate.**
@@ -30,49 +30,47 @@ The orchestrator (`src/lib/orchestrator.ts`) is the only path to state changes. 
 ## 4. Architecture
 ```mermaid
 flowchart LR
-  subgraph Coder["Coder workspace (secure, egress allowlist)"]
+  subgraph Coder["Coder workspace (build + run)"]
     subgraph Next["Next.js App Router (TypeScript)"]
-      UI["Liquid-glass UI<br/>intake · ticket · pillar rings · alerts · gate sheets · audit drawer · memory cards · SIMULATED"]
-      API["Route handlers<br/>/api/session (gates) · /api/replay (SSE) · /api/health"]
-      ORCH["Orchestrator<br/>(only path to state, gates)"]
+      UI["Guided UI: 8-step stepper · ticket · thesis health + chart · alerts · assistant activity · recap · audit drawer"]
+      API["Route handlers<br/>/api/act (SSE: trace + snapshot) · /api/replay (SSE) · /api/session · /api/health"]
+      AG["AgentSession<br/>Gemini function-calling loop · 17 tools · model chain"]
+      ORCH["Orchestrator<br/>(only path to state; owns the 3 PM gates)"]
       LLMW["callStructured()<br/>Zod validate · retry once · prompt hash"]
       CORE["Deterministic core<br/>curve · risk/DV01 · rules · booking validation · monitor"]
       OMS["Mock OMS<br/>packages · statuses · idempotency"]
       MEM["AgentMemory<br/>lessons · trust · conflict cards · scopes"]
     end
   end
-  XAI["xAI Grok API<br/>(OpenAI-compatible SDK)"]
-  MDB[("MongoDB Atlas<br/>trades · statuses · plans · observations<br/>alerts · audit (append-only) · news + $vectorSearch")]
-  COG["Cognee Managed Cloud<br/>/api/v1/add_text · cognify · search"]
-  ARC["Archil disk.exec<br/>pricing · DV01 · rule-eval jobs"]
-  UI <--> API --> ORCH
-  ORCH --> LLMW --> XAI
+  GEM["Google Gemini API<br/>gemini-3.5-flash-lite → gemini-flash-lite-latest → scripted"]
+  MDB[("MongoDB Atlas<br/>trades · statuses · plans · observations<br/>alerts · audit (append-only) · notes · news + $vectorSearch")]
+  COG["Cognee Managed Cloud<br/>add_text · cognify · search"]
+  UI <--> API --> AG --> ORCH
+  AG --> GEM
+  ORCH --> LLMW --> GEM
   ORCH --> CORE
   ORCH --> OMS
   ORCH --> MEM --> COG
-  CORE -. ComputeRunner .-> ARC
   ORCH --> MDB
 ```
-Every external dependency sits behind a small TS interface with a deterministic mock. The mock is chosen by env var, so `npm run dev` with no keys runs the whole demo.
+The model decides *which tool to call next*; code decides *what is allowed*. Booking, plan activation and unwind only happen through gate tools that the PM must confirm in the UI, and the model has no tool that books or terminates directly. Every external dependency sits behind a small TS interface with a deterministic fallback, so the demo never crashes.
 
-| Interface | Mock (default) | Real | Switch |
+| Interface | Fallback | Real | Switch |
 |---|---|---|---|
-| `LlmClient` | `MockLlm` (canned Scenario A JSON) | `XaiLlm` (openai SDK, `baseURL=https://api.x.ai/v1`, temp 0 for parsing) | `LLM_PROVIDER=xai` + `XAI_API_KEY` |
-| `Repo` | `MemoryRepo` (in-process, brute-force cosine) | `MongoRepo` (Node driver, indexes, Atlas Vector Search) | `MONGODB_URI` |
-| `CogneeClient` | `MockCognee` (keyword recall) | `CogneeCloud` (hosted REST, `X-Api-Key`) | `MEMORY_PROVIDER=cognee` + `COGNEE_*` |
-| `ComputeRunner` | `LocalCompute` (in-process) | `ArchilCompute` (`disk` SDK, `disk.exec`) | `COMPUTE_PROVIDER=archil` + `ARCHIL_*` |
+| `AgentModel` / `LlmClient` | `ScriptedAgentModel` / `MockLlm` | `GeminiAgentModel` / `GeminiLlm` (REST v1beta `generateContent`, function calling, JSON mode, retries on 429/5xx, 8s timeout) | `LLM_PROVIDER=gemini` + `GEMINI_API_KEY`, `GEMINI_MODEL`, `GEMINI_FALLBACK_MODEL` |
+| `Repo` | `MemoryRepo` (in-process, brute-force cosine) | `MongoRepo` via `ResilientRepo` (Node driver, indexes, Atlas Vector Search; retries a failed connection) | `MONGODB_URI`, `MONGODB_DB` |
+| `CogneeClient` | `MockCognee` (keyword recall) | `CogneeCloud` (hosted REST, `X-Api-Key`, `X-Tenant-Id`) | `MEMORY_PROVIDER=cognee` + `COGNEE_*` |
+| `ComputeRunner` | `LocalCompute` (in-process) | (Archil dropped from scope) | n/a |
 
 ## 5. Sponsor roles
-- **Coder** is the secure workspace where the agent and the humans build and run. The app runs inside a Coder workspace, and the template sets an **egress allowlist** (api.x.ai, the Atlas host, the Cognee tenant host, the Archil API, npm registry). It is built with Coder Agents using the event's free Claude models, plus pstack/poteto-mode skills. Demo line: "the agent can only reach what the desk allowlisted."
-- **MongoDB Atlas** is the system of record. It has the collections `trades`, `statuses`, `plans`, `observations`, `alerts`, `audit` (insert-only, with no update or delete in the Repo interface), `news`, `lessons` and `resolutions`. A `news_vector` Atlas Vector Search index (256-d, cosine, filter on `date`) matches headlines to each pillar statement with `$vectorSearch`. Embeddings are deterministic hashed bag-of-words, so they need no key and give identical results in the mock and in Atlas. Klajdi creates the cluster with his promo credits.
-- **Cognee** is the agent's memory. It is designed for the two judging criteria:
-  - **Self-improvement.** After each post-mortem, `deriveLesson()` scores each indicator deterministically: +1 if it broke first, +0.5 if it broke later, and −0.5 if it never broke on a trade that lost. `updateTrust()` moves each indicator's trust by ±0.15, clamped to the range 0.2–1.5. The lesson text goes to Cognee with `add_text` and then `cognify`. The **next plan** recalls lessons with `search`, and `reweightPillars()` multiplies pillar weights by mean indicator trust and renormalises. Gate 2 shows each pillar's weight change as **before → after** (tested: supply pillar up, front-end pillar down).
-  - **Conflict resolution.** (a) **Signal vs pillar**: when news or sentiment contradicts a pillar that quant indicators still call INTACT, `resolveSignalVsPillar()` keeps the quant status unless at least 2 independent sources contradict it and sentiment trust is at least quant trust. (b) **Lesson vs lesson**: when two lessons disagree on an indicator, `resolveLessonConflict()` picks a winner by scope (team > user > agent), then evidence count, then recency. Both write a `ResolutionCard` (sides, winner, decision, rationale), which is stored and shown as a glass card in the UI.
-  - **Scopes.** Datasets are `otc-agent-<agentId>`, `otc-user-<userId>` and `otc-team-<teamId>`. Recall searches all three. **Promote to team** is a PM-only button that copies a desk lesson into the team dataset, so other agents can use it.
-  - **API.** Cognee Managed Cloud is reached over hosted REST from TypeScript, with no Python and no sidecar. It uses `POST {COGNEE_BASE_URL}/api/v1/add_text {textData[], datasetName, node_set}`, `POST /api/v1/cognify {datasets, run_in_background:false}` and `POST /api/v1/search {query, datasets, search_type:"HYBRID_COMPLETION"}`. The headers are `X-Api-Key` and `X-Tenant-Id` (per docs.cognee.ai/cognee-cloud/http-api).
-- **Archil** runs the deterministic jobs (`price`, `dv01`, `steepener_legs`, `rule_step`) in a Firecracker microVM next to the data. It uses `disk.exec` from the `disk` npm SDK with `network.egress.default = "deny"`. Each job's input JSON is written with `putObject`, so every computation leaves a file trail on the disk. The same `runJobLocally` function backs the local mock, so results are identical either way.
-- **xAI Grok** does the language work: intake parsing, thesis decomposition, sentiment scoring with a one-line reason, PM reply fallback parsing, and post-mortem and lesson prose.
-- **Monk (judge)**: we show the `callStructured` wrapper, the retry-once test, the catalog-enum rejection test and the number-sourcing guardrail.
+- **Coder** is the workspace the app was built and runs in (`tech-stack-builder-d7c6`), with Coder Agents used during the build. An egress allowlist (Gemini, Atlas, Cognee, npm) is the intended production posture; it is not configured in the hackathon template.
+- **MongoDB Atlas** is the system of record: `trades`, `statuses`, `plans`, `observations`, `alerts`, `audit` (insert-only; the Repo interface has no update/delete for it), `news`, `notes`, `lessons`, `resolutions`. The agent can query it through the `mongo_find` / `mongo_note` tools. A `news_vector` Atlas Vector Search index (256-d, cosine, filter on `date`) matches headlines to pillar statements with `$vectorSearch`; embeddings are deterministic hashed bag-of-words so results match the in-memory fallback.
+- **Cognee** is the agent's memory, built for the two judging criteria:
+  - **Self-improvement.** After each post-mortem, `deriveLesson()` scores each indicator deterministically (+1 broke first, +0.5 broke later, −0.5 never broke on a losing trade); `updateTrust()` moves trust ±0.15 (clamped 0.2–1.5). The lesson goes to Cognee (`add_text` + `cognify`); the next plan recalls it (`search`) and `reweightPillars()` reweights pillars by trust. Gate 2 shows "weight adjusted from X% by what memory learned".
+  - **Conflict resolution.** (a) Signal vs pillar, now wired into the monitor loop: when sentiment contradicts a pillar whose quant indicators are INTACT, `resolveSignalVsPillar()` keeps the quant status unless ≥2 independent sources agree and sentiment trust ≥ quant trust, and records a `ResolutionCard` (shown as "Memory check" in the recap and stored in `resolutions`). (b) Lesson vs lesson: scope (team > user > agent), then evidence count, then recency.
+  - **Scopes.** `otc-agent-*`, `otc-user-*`, `otc-team-*`; "Share lesson with the team" promotes a lesson.
+- **Gemini** does the language and orchestration work: the function-calling agent loop (which tool next, in what order, how to explain it), intake parsing, thesis decomposition into pillars, PM reply parsing fallback and post-mortem prose. All numbers come from deterministic TypeScript; every structured output is Zod-validated, and the post-mortem is rejected if it quotes a number that is not sourced.
+- **Monk (judge)**: `callStructured` wrapper, retry-once test, catalog-enum rejection test, number-sourcing guardrail, and the "model cannot book" test in `tests/agent.test.ts`.
 
 ## 6. Data model (Zod, `src/lib/schemas.ts`, `memory.ts`)
 - `Ticket`: template, direction, targetDv01, dv01Neutral, tradeDate, counterparty, clearingVenue, csa, `legs[]`, defaultsApplied, thesisText.
@@ -100,33 +98,30 @@ Every external dependency sits behind a small TS interface with a deterministic 
 > Note: in Eli's spec, Scenario A is a 5y payer ("higher for longer") and Scenario B is the 2s10s steepener with the holiday fix. Per Klajdi's decision, the steepener is the hero, and Scenario B is the same steepener on a holiday spot date. Both Done-when timing criteria (break around day 35, no alert before day 30) are applied to the steepener fixture.
 
 ## 8. Done when (from the spec), with status
-| # | Criterion | Status in scaffold |
+| # | Criterion | Status |
 |---|---|---|
-| 1 | Scenario A runs end to end from one free-text prompt: ticket, booking, plan, replay, CRITICAL alert, unwind, post-mortem | ✅ test plus HTTP smoke test (mock LLM) |
-| 2 | Scenario B books a DV01-neutral steepener, hits a validation error, and the agent fixes it without PM help | ✅ test |
-| 3 | Every LLM output passes validation (Zod in place of Pydantic) or is retried once, then surfaced as an error | ✅ test |
-| 4 | The planted break is detected within 2 simulated days of the shock | ✅ day 35 (shock day) |
-| 5 | No alert fires on Scenario A before day 30 | ✅ test |
-| 6 | Unit tests pass for pricing, DV01 weights, booking validation and rule evaluation | ✅ 29 tests |
-| 7 | Every action appears in the audit log with actor and rationale | ✅ test |
-| 8 | `make demo` starts the full app on a clean machine with only an xAI key set | ✅ runs with **no** keys. ⚠ The real xAI prompts aren't written or tuned yet |
+| 1 | Scenario A runs end to end from one free-text prompt | ✅ test + HTTP/SSE drive + Playwright run; real Gemini agent verified to Gate 1 |
+| 2 | Scenario B hits a validation error and the agent fixes it without PM help | ✅ test (agent calls `validate_ticket → fix_ticket → validate_ticket`) |
+| 3 | Every LLM output passes Zod or is retried once, then surfaced | ✅ test |
+| 4 | Planted break detected within 2 simulated days of the shock | ✅ day 35 (shock day) |
+| 5 | No CRITICAL alert before day 30 | ✅ test (first alert is INFO on day 34) |
+| 6 | Unit tests for pricing, DV01, booking validation, rule evaluation | ✅ 42 tests total |
+| 7 | Every action in the audit log with actor and rationale | ✅ test |
+| 8 | Starts on a clean machine with only a model key | ✅ runs with no keys (scripted fallback); with `GEMINI_API_KEY` it uses Gemini |
 
-## 9. Remaining work (in order, cut from the bottom)
-1. Real xAI prompts for intake, thesis, sentiment and post-mortem, with few-shot examples matching the Zod schemas, kept behind `LLM_PROVIDER=xai`. The canned mocks remain the fallback for the live demo.
-2. Atlas: create the cluster, set `MONGODB_URI`, run once to create the indexes and `news_vector`, and seed news.
-3. Cognee Cloud: set the keys, then verify `add_text`, `cognify` and `search` response shapes against the live tenant.
-4. Archil: `npm i disk`, bundle `runJobLocally` into `jobs/runner.mjs` on the disk, and verify the env var names.
-5. A Coder template egress allowlist and a screenshot of it for the write-up.
-6. UI polish: plan editing at Gate 2, a spread chart, and wiring signal-vs-pillar resolution cards into the monitor loop (the function and test exist).
-7. Demo video, write-up and submission form.
-8. Stretch (cut first): Scenario C swaption, Slack webhook, live FRED data.
+Scope changes vs the original plan: **Archil dropped** (LocalCompute is the only compute runner). **xAI Grok replaced by Google Gemini** (`XaiLlm` remains in code but is not the configured provider).
+
+## 9. Remaining work
+1. Coder template egress allowlist (documented intent only).
+2. Confirm the `news_vector` search index is built in Atlas (created on first connect when permitted; otherwise create it from the definition in `store.ts`).
+3. Demo video and submission form.
+4. Stretch: Scenario C swaption, Slack webhook, live market data.
 
 ## 10. Risks and fallbacks
 | Risk | Fallback |
 |---|---|
-| xAI output fails Zod twice live | The mock LLM is the default, and the demo runs keyless. Show `XaiLlm` on one call only |
+| Gemini slow / 503 / bad JSON | Retries with backoff, then fallback model, then the scripted agent; fallbacks are logged to the audit trail, invisible to the user |
 | No Atlas cluster in time, or vector index build lag | `MemoryRepo` has the same interface. Show Atlas in the write-up with the index definition |
 | Cognee Cloud key or response shape mismatch | `MockCognee` has the same interface. Trust and conflict logic is deterministic and local, so the prize story holds |
-| Archil key or SDK issues (Node ≥ 22.19 required) | `LocalCompute` runs the identical `runJobLocally` |
 | The Coder workspace can't reach hosts | Run the demo locally with mocks. Coder remains the build environment story |
-| Time | The scaffold already passes Done-when 1–7 with mocks. Work only adds real providers and polish |
+| Time | Everything passes with fallbacks; real providers are additive |

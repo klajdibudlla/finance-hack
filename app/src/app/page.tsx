@@ -415,7 +415,7 @@ function Audit({ snap, onClose }: { snap: Snap | null; onClose: () => void }) {
         {!rows.length && <div className="empty">No events yet.</div>}
         {rows.map((a, i) => (
           <div className="au" key={i}>
-            <div><span className="a">{a.action}</span><span className="who">{a.actor === "PM" ? "You" : a.actor === "AGENT" ? "Assistant" : "System"} · {new Date(a.ts).toLocaleTimeString()}</span></div>
+            <div><span className="a">{a.action}</span><span className={`badge who ${a.actor === "PM" ? "you" : a.actor === "AGENT" ? "bot" : "sys"}`}>{a.actor === "PM" ? "You" : a.actor === "AGENT" ? "Assistant" : "System"}</span><span className="ts">{new Date(a.ts).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", second: "2-digit" })}</span></div>
             <div>{a.rationale}</div>
             <details><summary>Technical details</summary>
               {a.promptHash && <div>prompt {a.promptHash}</div>}

@@ -1,2 +1,2 @@
 /** @type {import('next').NextConfig} */
-export default { serverExternalPackages: ["mongodb"] };
+export default { serverExternalPackages: ["mongodb"], devIndicators: false };

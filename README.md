@@ -5,7 +5,7 @@
 Tenor turns a rates PM's trade idea, written in plain words, into a booked OTC trade. It then watches the thesis behind the trade every day, alerts the PM when the thesis breaks, unwinds only on the PM's confirmation, writes the post-mortem and learns for the next trade.
 
 - **Live app:** https://finance-hack-black.vercel.app (health: [/api/health](https://finance-hack-black.vercel.app/api/health))
-- **Coder workspace:** `klajdibudlla/tech-stack-builder-d7c6`, app on port 3001 (shared link: _add the Coder port-share URL_)
+- **Coder:** development, the running app and the thesis monitor worker all ran in the Coder workspace `klajdibudlla/tech-stack-builder-d7c6`; the template is at [coder/template/main.tf](coder/template/main.tf)
 - **Demo video:** _link to be added_
 - **Submission write-up:** [SUBMISSION.md](SUBMISSION.md) · **Product spec and status:** [PRD.md](PRD.md)
 

@@ -1,9 +1,12 @@
 # Tenor: your copilot for OTC trades
 
+*The trading assistant that never stops watching.*
+
 Tenor is an AI copilot for a rates PM: describe a trade idea in plain words, and it builds the OTC ticket, books it (mock OMS), turns the thesis into measurable pillars, watches them through a market replay, raises an alert when the thesis breaks, unwinds on your confirmation, writes the post-mortem and learns for next time.
 
 - Live app: https://finance-hack-black.vercel.app
 - Code: https://github.com/klajdibudlla/finance-hack
+- Demo video: _to be added_
 - Health (providers): https://finance-hack-black.vercel.app/api/health
 
 ## Problem
@@ -24,7 +27,7 @@ The model chooses which tool to call next; the code decides what is allowed. The
 - **Google Gemini**: the function-calling agent loop (17 tools), intake parsing, thesis decomposition, post-mortem prose. gemini-3.5-flash-lite with fallback to gemini-flash-lite-latest, then a scripted agent, so the demo never stalls. Every output is Zod-validated.
 - **MongoDB Atlas**: system of record for trades, statuses, plans, observations, alerts, notes, lessons, conflict resolutions and an append-only audit log; news headlines matched to pillars with Atlas Vector Search. The agent can query it via tools.
 - **Cognee**: the agent's memory. Lessons from each post-mortem are added and cognified; the next trade recalls them and reweights pillars (self-improvement). When news contradicts the numbers, a deterministic resolver decides which side wins and records why (conflict resolution). Agent, user and team scopes; lessons can be shared with the team.
-- **Coder**: the workspace the app is built and run in, with Coder Agents used during the build.
+- **Coder**: Tenor is built, committed and run from a Coder workspace; the app runs there on port 3001 and the thesis monitor worker (`npm run monitor`) runs there as its own process. The repo ships a Coder template (`coder/template/main.tf`) with a Tenor coder_app, a /api/health healthcheck, secrets as workspace parameters and a monitor coder_script.
 
 ## Architecture
 Next.js App Router (TypeScript) with SSE routes: /api/act streams the agent's steps and the final state for every PM action; /api/replay streams the replay. The Orchestrator is the only path to state and owns the 3 gates. Each provider sits behind an interface with a fallback (scripted agent, in-memory repo, mock memory). See PRD.md for the diagram, data model and status.

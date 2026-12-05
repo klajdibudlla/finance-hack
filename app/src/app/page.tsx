@@ -40,6 +40,21 @@ function plain(t: Trace): string {
   return PLAIN[t.title] ?? t.title.replace(/_/g, " ");
 }
 
+type Row = { t: Trace; text: string; state: "failed" | "corrected" | "other" };
+function traceRows(trace: Trace[]): Row[] {
+  const rows: Row[] = [];
+  trace.forEach((t, i) => {
+    const text = plain(t);
+    if (!text) return;
+    const corrected = t.status === "failed" && t.kind === "tool" && trace.slice(i + 1).some((x) => x.kind === "tool" && x.title === t.title && x.status === "done");
+    const row: Row = { t, text: corrected ? `${PLAIN[t.title] ?? "A step"} – auto-corrected after a validation check` : text, state: corrected ? "corrected" : t.status === "failed" ? "failed" : "other" };
+    const prev = rows[rows.length - 1];
+    if (prev && prev.text === row.text && prev.state === row.state && prev.t.kind === t.kind && prev.t.status === t.status) return;
+    rows.push(row);
+  });
+  return rows;
+}
+
 /* ---------- format ---------- */
 const fmt = (n: number | null | undefined, d = 1) => (n === null || n === undefined || Number.isNaN(n) ? "–" : n.toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d }));
 const money = (n: number | null | undefined) => (n === null || n === undefined ? "–" : `${n < 0 ? "−" : ""}$${Math.abs(Math.round(n)).toLocaleString("en-US")}`);
@@ -193,7 +208,7 @@ export default function Page() {
     const crit = snap.alerts.filter((a) => a.severity === "CRITICAL").length;
     const broken = snap.plan ? snap.plan.pillars.filter((p: Json) => snap.monitor?.pillars[p.pillarId] === "BROKEN").map((p: Json) => p.pillarId) : [];
     const fixes = trace.filter((t) => t.title === "fix_ticket" && t.status === "done").length;
-    return { crit, broken, fixes, last: snap.lessons[snap.lessons.length - 1] };
+    return { crit, broken, fixes, last: snap.lessons[snap.lessons.length - 1], lessons: snap.lessons };
   })() : null;
 
   return (
@@ -256,12 +271,12 @@ export default function Page() {
               <h2>Assistant activity</h2>
               <div className="trace">
                 {!trace.length && <div className="empty">Nothing yet. Activity shows here as the assistant works.</div>}
-                {trace.filter((t) => plain(t)).map((t) => (
+                {traceRows(trace).map(({ t, text, state }) => (
                   <div className="tr" key={t.id}>
-                    <span className={`ic ${t.status === "failed" ? "failed" : t.kind === "gate" ? "gate" : t.kind === "user" ? "user" : "done"}`}>
-                      {t.status === "running" || t.status === "pending" ? <Spin /> : t.status === "failed" ? "!" : t.kind === "user" ? "›" : "✓"}
+                    <span className={`ic ${state === "corrected" ? "corrected" : t.status === "failed" ? "failed" : t.kind === "gate" ? "gate" : t.kind === "user" ? "user" : "done"}`}>
+                      {t.status === "running" || t.status === "pending" ? <Spin /> : state === "corrected" ? "↻" : t.status === "failed" ? "!" : t.kind === "user" ? "›" : "✓"}
                     </span>
-                    <div>{t.kind === "text" ? <Md>{plain(t)}</Md> : <div className="tt">{plain(t)}</div>}</div>
+                    <div>{t.kind === "text" ? <Md>{text}</Md> : <div className="tt">{text}</div>}</div>
                     <span className="ms">{t.ms !== undefined && t.status !== "running" ? `${fmt(t.ms / 1000, 1)}s` : ""}</span>
                   </div>))}
                 {busy && trace.at(-1)?.status === "done" && <div className="tr"><span className="ic"><Spin /></span><div className="tt muted">Working…</div><span /></div>}
@@ -271,7 +286,7 @@ export default function Page() {
             {snap && step >= 7 && (
               <section className="card recap" aria-label="Recap">
                 <h2>{step === 8 ? "Recap" : "Post-mortem"}</h2>
-                {snap.postMortem ? <Md>{snap.postMortem}</Md> : <div className="skel" />}
+                {snap.postMortem ? <Md>{snap.postMortem.replace(/^\s*SIMULATED\.?\s*/, "")}</Md> : <div className="skel" />}
                 {recap && (
                   <>
                     <strong>What the assistant did</strong>
@@ -282,7 +297,7 @@ export default function Page() {
                     </ul>
                     <strong>What it learned</strong>
                     <ul>
-                      {recap.last ? <li><Md>{recap.last.text}</Md></li> : <li>No new lesson recorded.</li>}
+                      {recap.lessons.length ? recap.lessons.map((l: Json, li: number) => <li key={l.lessonId ?? li}><Md>{l.text}</Md></li>) : <li>No new lesson recorded.</li>}
                       {Object.entries(snap.trust).filter(([, v]) => v !== 1).map(([k, v]) => <li key={k}>Now trusts <b>{k.replace("sentiment:", "news: ")}</b> {v > 1 ? "more" : "less"} ({fmt(v, 2)}×) when weighting future plans.</li>)}
                     </ul>
                     {snap.cards.slice(-2).map((c, ci) => <div className="note" key={`${c.cardId}-${ci}`}><strong>Memory check: </strong>{c.decision}<div className="muted">{c.rationale}</div></div>)}

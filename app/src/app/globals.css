@@ -74,7 +74,7 @@ table.t tr:last-child td { border-bottom: 0; }
 .tr { display: grid; grid-template-columns: 22px 1fr auto; gap: 8px; padding: 7px 0; border-top: 1px solid var(--line); align-items: start; }
 .tr:first-child { border-top: 0; }
 .tr .ic { width: 16px; height: 16px; margin-top: 2px; display: grid; place-items: center; font-size: 11px; border-radius: 50%; }
-.tr .ic.done { background: var(--ok-bg); color: var(--ok); } .tr .ic.failed { background: var(--bad-bg); color: var(--bad); } .tr .ic.gate { background: var(--accent-bg); color: var(--accent); } .tr .ic.user { background: var(--bg); color: var(--ink-2); }
+.tr .ic.done { background: var(--ok-bg); color: var(--ok); } .tr .ic.failed { background: var(--bad-bg); color: var(--bad); } .tr .ic.corrected { background: var(--warn-bg); color: var(--warn); } .tr .ic.gate { background: var(--accent-bg); color: var(--accent); } .tr .ic.user { background: var(--bg); color: var(--ink-2); }
 .tr .tt { color: var(--ink); } .tr .ms { color: var(--ink-3); font-size: 12px; }
 .tr .say { color: var(--ink-2); font-size: 13px; margin-top: 2px; }
 .alert { padding: 10px 0; border-top: 1px solid var(--line); } .alert:first-of-type { border-top: 0; }

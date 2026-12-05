@@ -99,4 +99,4 @@ cd app && npm test     # Vitest: 42 tests
 They cover curve bootstrapping and DV01 weights, booking validation and auto-fix, rule evaluation with hysteresis, the Zod wrapper with retry, Cognee memory (trust updates, conflict resolution), the Gemini client and fallback chain, the agent loop (tool order, the model cannot book or unwind, model fallback), and both demo flows end to end: the auction-supply shock replay and the holiday-date fix.
 
 ## Team
-_Add team names._
+Team Bonds & Bratwurst: Klajdi Budlla, Eli Carter, Francesco Grechi, Harry Han

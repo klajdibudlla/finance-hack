@@ -42,3 +42,6 @@ Next.js App Router (TypeScript) with SSE routes: /api/act streams the agent's st
 6. Open the Audit log: every step with actor and rationale.
 
 Market data is a simulated replay (synthetic curve and news); the booking system is a mock.
+
+## Team
+Team Bonds & Bratwurst: Klajdi Budlla, Eli Carter, Francesco Grechi, Harry Han

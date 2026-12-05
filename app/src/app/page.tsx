@@ -1,5 +1,9 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
+
+function Md({ children }: { children: string }) { return <div className="md"><ReactMarkdown remarkPlugins={[remarkGfm]}>{children}</ReactMarkdown></div>; }
 
 /* ---------- types (loose: server owns validation) ---------- */
 type Json = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -158,10 +162,11 @@ export default function Page() {
         body: (
           <>
             <textarea aria-label="Trade idea" value={idea} onChange={(e) => setIdea(e.target.value)} />
+            <div className="replay-note"><strong>Market replay: auction-supply shock.</strong> Quiet drift for about a month, then on day 35 a 10y auction stops through and fiscal-worry headlines turn: two pillars break, an alert fires, you decide, unwind, and the assistant learns.</div>
             <div className="chips" role="group" aria-label="Example ideas">{CHIPS.map((c) => <button key={c.label} className={`chip${idea === c.text ? " on" : ""}`} onClick={() => { setIdea(c.text); setDate(c.date); }}>{c.label}</button>)}</div>
           </>
         ),
-        action: <Btn primary busy={busy === "intake"} busyLabel="Building ticket…" disabled={!idea.trim() || !idle} onClick={() => run("intake", { action: "intake", text: idea, tradeDate: date })}>{date === "2026-12-07" ? "Send (Scenario A)" : "Send (Scenario B)"}</Btn>,
+        action: <Btn primary busy={busy === "intake"} busyLabel="Building ticket…" disabled={!idea.trim() || !idle} onClick={() => run("intake", { action: "intake", text: idea, tradeDate: date })}>Send idea</Btn>,
       };
       case 2: return { title: "Review the ticket", why: "Nothing is booked yet. Check legs, DV01 and clearing, then confirm to send it to the booking system.", action: <Btn primary busy={busy === "confirmTicket"} busyLabel="Booking…" disabled={!idle} onClick={() => run("confirmTicket", { action: "confirmTicket", gateId: snap.pending!.gateId })}>Confirm &amp; book</Btn> };
       case 3: return { title: "Booking and drafting the plan", why: "The trade is booked. The assistant is turning your thesis into pillars with measurable indicators and thresholds.", action: <Btn primary busy busyLabel="Drafting plan…" onClick={() => {}}>Working</Btn> };
@@ -169,7 +174,7 @@ export default function Page() {
       case 5: return {
         title: "Monitoring the thesis", why: snap.day === 0 ? "Run the replay to watch the thesis day by day. It pauses when something needs your decision." : `Day ${snap.day} of ${snap.totalDays - 1}. The replay pauses when something needs your decision.`,
         action: <Btn primary busy={busy === "replay"} busyLabel="Running replay…" disabled={!idle} onClick={replay}>Run replay</Btn>,
-        foot: "Replay uses historical-style sample data.",
+        foot: "Market replay: auction-supply shock. Quiet drift for about a month, then on day 35 a 10y auction stops through and fiscal-worry headlines turn: two pillars break, an alert fires, you decide, unwind, and the assistant learns. Replay uses historical-style sample data.",
       };
       case 6: { const a = snap.pending!.payload;
         return { title: "An alert needs your decision", why: `${a.message} Tell the assistant what to do, in plain words: hold, reduce by a fraction, or unwind.`,
@@ -195,7 +200,7 @@ export default function Page() {
     <>
       {loading && <div className="topbar" role="progressbar" aria-label="Working"><i /></div>}
       <header className="app">
-        <span className="name">OTC Trade Assistant</span><span className="desk">Rates desk · Klajdi B.</span><span className="spacer" />
+        <span className="name">Tenor</span><span className="desk">Your copilot for OTC trades · Rates desk · PM</span><span className="spacer" />
         <button className="link" onClick={() => setAudit(true)}>Audit log</button>
         {snap && step > 1 && <button className="link" disabled={working} onClick={() => run("newTrade", { action: "newTrade" })}>New trade</button>}
       </header>
@@ -216,7 +221,7 @@ export default function Page() {
             {"body" in now && now.body}
             <div className="actions">{now.action}</div>
             {"foot" in now && now.foot && <div className="foot">{now.foot}</div>}
-            {lastReply && step === 1 && <div className="muted">{lastReply.title}</div>}
+            {lastReply && step === 1 && <Md>{lastReply.title}</Md>}
           </section>
         )}
 
@@ -256,7 +261,7 @@ export default function Page() {
                     <span className={`ic ${t.status === "failed" ? "failed" : t.kind === "gate" ? "gate" : t.kind === "user" ? "user" : "done"}`}>
                       {t.status === "running" || t.status === "pending" ? <Spin /> : t.status === "failed" ? "!" : t.kind === "user" ? "›" : "✓"}
                     </span>
-                    <div><div className="tt">{plain(t)}</div>{t.kind === "text" && null}</div>
+                    <div>{t.kind === "text" ? <Md>{plain(t)}</Md> : <div className="tt">{plain(t)}</div>}</div>
                     <span className="ms">{t.ms !== undefined && t.status !== "running" ? `${fmt(t.ms / 1000, 1)}s` : ""}</span>
                   </div>))}
                 {busy && trace.at(-1)?.status === "done" && <div className="tr"><span className="ic"><Spin /></span><div className="tt muted">Working…</div><span /></div>}
@@ -266,7 +271,7 @@ export default function Page() {
             {snap && step >= 7 && (
               <section className="card recap" aria-label="Recap">
                 <h2>{step === 8 ? "Recap" : "Post-mortem"}</h2>
-                {snap.postMortem ? <p style={{ marginTop: 0 }}>{snap.postMortem}</p> : <div className="skel" />}
+                {snap.postMortem ? <Md>{snap.postMortem}</Md> : <div className="skel" />}
                 {recap && (
                   <>
                     <strong>What the assistant did</strong>
@@ -277,7 +282,7 @@ export default function Page() {
                     </ul>
                     <strong>What it learned</strong>
                     <ul>
-                      {recap.last ? <li>{recap.last.text}</li> : <li>No new lesson recorded.</li>}
+                      {recap.last ? <li><Md>{recap.last.text}</Md></li> : <li>No new lesson recorded.</li>}
                       {Object.entries(snap.trust).filter(([, v]) => v !== 1).map(([k, v]) => <li key={k}>Now trusts <b>{k.replace("sentiment:", "news: ")}</b> {v > 1 ? "more" : "less"} ({fmt(v, 2)}×) when weighting future plans.</li>)}
                     </ul>
                     {snap.cards.slice(-2).map((c, ci) => <div className="note" key={`${c.cardId}-${ci}`}><strong>Memory check: </strong>{c.decision}<div className="muted">{c.rationale}</div></div>)}

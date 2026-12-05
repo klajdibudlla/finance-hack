@@ -1,8 +1,8 @@
-# PRD: OTC Trade Assistant (simulated market data)
+# PRD: Tenor, your copilot for OTC trades (simulated market data)
 
 tokens& Agentic Finance Hack, NYC, Sat Dec 5 2026. Submissions are due at 4:30 PM ET and finalist demos start at 5:00 PM ET.
 The event theme is "Agents bold enough to act and safe enough to trust."
-Source: Eli Carter's build spec (Dec 5). Klajdi's decisions override it on the stack (all TypeScript, MongoDB, Cognee, Gemini, Coder, liquid-glass UI).
+Source: Eli Carter's build spec (Dec 5). The team's decisions override it on the stack (all TypeScript, MongoDB, Cognee, Gemini, Coder, liquid-glass UI).
 
 ## 1. Problem and user
 An OTC rates PM at a hedge fund relies on a human trading assistant to book trades, watch the thesis, flag breaks and take trades off. This agent does that job for the whole life of the trade. **The agent proposes and the PM confirms. Nothing changes state without a PM gate.**
@@ -95,7 +95,7 @@ The model decides *which tool to call next*; code decides *what is allowed*. Boo
 
 **Scenario B: the agent fixes a booking error on its own.** Send the same prompt with trade date **Dec 23 2026**. Naive T+2 lands on **Dec 25 (USNY holiday)**, so the OMS rejects it with `EFFECTIVE_ON_HOLIDAY`. The agent rolls the date to **Dec 28** and resubmits, and the trade books. The audit shows `oms.reject → ticket.autofix → oms.book` with no extra PM step.
 
-> Note: in Eli's spec, Scenario A is a 5y payer ("higher for longer") and Scenario B is the 2s10s steepener with the holiday fix. Per Klajdi's decision, the steepener is the hero, and Scenario B is the same steepener on a holiday spot date. Both Done-when timing criteria (break around day 35, no alert before day 30) are applied to the steepener fixture.
+> Note: in Eli's spec, Scenario A is a 5y payer ("higher for longer") and Scenario B is the 2s10s steepener with the holiday fix. Per the team's decision, the steepener is the hero, and Scenario B is the same steepener on a holiday spot date. Both Done-when timing criteria (break around day 35, no alert before day 30) are applied to the steepener fixture.
 
 ## 8. Done when (from the spec), with status
 | # | Criterion | Status |

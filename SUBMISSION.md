@@ -1,6 +1,6 @@
-# OTC Trade Assistant
+# Tenor: your copilot for OTC trades
 
-An AI assistant for a rates PM: describe a trade idea in plain words, and it builds the OTC ticket, books it (mock OMS), turns the thesis into measurable pillars, watches them through a market replay, raises an alert when the thesis breaks, unwinds on your confirmation, writes the post-mortem and learns for next time.
+Tenor is an AI copilot for a rates PM: describe a trade idea in plain words, and it builds the OTC ticket, books it (mock OMS), turns the thesis into measurable pillars, watches them through a market replay, raises an alert when the thesis breaks, unwinds on your confirmation, writes the post-mortem and learns for next time.
 
 - Live app: https://finance-hack-black.vercel.app
 - Code: https://github.com/klajdibudlla/finance-hack
@@ -30,7 +30,7 @@ The model chooses which tool to call next; the code decides what is allowed. The
 Next.js App Router (TypeScript) with SSE routes: /api/act streams the agent's steps and the final state for every PM action; /api/replay streams the replay. The Orchestrator is the only path to state and owns the 3 gates. Each provider sits behind an interface with a fallback (scripted agent, in-memory repo, mock memory). See PRD.md for the diagram, data model and status.
 
 ## Demo script (5 min)
-1. Click the "2s10s steepener" example and Send. Watch the activity: checks memory, builds the ticket, validates. Confirm & book.
+1. Click the "2s10s steepener" example and Send idea. The replay is labelled "Market replay: auction-supply shock". Watch the activity: checks memory, builds the ticket, validates. Confirm & book.
 2. Review the 3 pillars (supply, front-end cuts, term premium). Approve plan.
 3. Run replay: quiet until day 34, then on day 35 a 10y auction stops through and fiscal-worry headlines turn: two pillars break, a CRITICAL alert fires.
 4. Type "take it off", confirm the unwind, read the post-mortem and what it learned (trust up for auction tails, down for 2s10s level).

@@ -21,6 +21,9 @@ export interface Gate { gateId: string; kind: GateKind; payload: unknown }
 
 const CONVENTIONS = { dayCount: "ACT/360", payFreq: "1Y", bdc: "MODFOLLOWING", calendar: "USNY", resetLagDays: 2 } as const;
 
+/** Non-critical alerts in the first days after entry are mostly threshold noise; CRITICAL alerts always fire. */
+export const BURN_IN_DAYS = 5;
+
 export class Orchestrator {
   pending: Gate | null = null;
   trade: BookedTrade | null = null;
@@ -170,6 +173,9 @@ export class Orchestrator {
     const res = await monitorTick({ tradeId: this.trade!.tradeId, plan: this.plan, state: this.monitor, tick: t, legs: this.legs, headlines: this.d.headlines, scorer: this.d.scorer ?? mockScorer });
     this.monitor = res.state;
     for (const o of res.observations) await this.d.repo.insert("observations", o);
+    const burnIn = res.alerts.filter((a) => a.severity !== "CRITICAL" && t.day <= BURN_IN_DAYS);
+    if (burnIn.length) await this.audit("SYSTEM", "alert.burn_in", `Suppressed ${burnIn.length} non-critical alert(s) during the ${BURN_IN_DAYS}-day burn-in`, { day: t.day }, burnIn.map((a) => a.message));
+    res.alerts = res.alerts.filter((a) => !burnIn.includes(a));
     for (const a of res.alerts) {
       this.alerts.push(a);
       await this.d.repo.insert("alerts", { ...a });

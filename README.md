@@ -1,4 +1,4 @@
-# finance-hack: OTC Trading Assistant (SIMULATED)
+# Tenor: your copilot for OTC trades
 
 tokens& Agentic Finance Hack, NYC, Dec 5 2026. An agent that books, monitors and unwinds OTC rates trades,
 with a PM confirmation gate in front of every state change. See [PRD.md](PRD.md).

@@ -105,3 +105,6 @@ table.t tr:last-child td { border-bottom: 0; }
 .md table { border-collapse: collapse; margin: 8px 0; font-size: 12.5px; } .md th, .md td { border: 1px solid var(--line); padding: 4px 8px; text-align: left; } .md th { background: var(--bg); }
 .md code { background: var(--bg); padding: 0 4px; border-radius: 3px; font-size: 12px; }
 .now > * { margin: 0; } .card h2 { margin-bottom: 12px; } .recap strong { display: block; margin: 12px 0 4px; }
+
+.toast { position: fixed; right: 20px; bottom: 20px; z-index: 120; background: var(--ink); color: #fff; padding: 10px 14px; border-radius: 8px; font-size: 13px; box-shadow: 0 4px 14px rgba(17,24,39,.25); animation: toast-fade 3s ease forwards; pointer-events: none; }
+@keyframes toast-fade { 0%, 80% { opacity: 1; transform: translateY(0); } 100% { opacity: 0; transform: translateY(4px); } }

@@ -115,6 +115,20 @@ export default function Page() {
   const gateId = gate?.gateId;
   useEffect(() => { if (gate?.kind === "APPROVE_PLAN") { setDraft(JSON.parse(JSON.stringify(gate.payload.plan))); setEdited(false); } else setDraft(null); }, [gateId]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // toast when a trade transitions into BOOKED
+  const [toast, setToast] = useState<string | null>(null);
+  const prevStatus = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    const tr = snap?.trade;
+    if (tr?.status === "BOOKED" && prevStatus.current !== undefined && prevStatus.current !== "BOOKED") {
+      const tenors = (tr.ticket?.legs ?? []).map((l: Json) => l.tenorYears).sort((x: number, y: number) => x - y);
+      const what = tr.ticket?.template === "CURVE_TRADE" && tenors.length === 2 ? `${tenors[0]}s${tenors[1]}s ${String(tr.ticket.direction).toLowerCase()}` : String(tr.ticket?.template ?? "trade").replace(/_/g, " ").toLowerCase();
+      setToast(`Booked ${tr.tradeId} · ${what}`);
+    }
+    prevStatus.current = snap ? (tr?.status ?? "NONE") : undefined;
+  }, [snap]);
+  useEffect(() => { if (!toast) return; const id = setTimeout(() => setToast(null), 3000); return () => clearTimeout(id); }, [toast]);
+
   const run = useCallback(async (key: string, body: Json) => {
     setBusy(key); setErr(null);
     const go = () => run(key, body);
@@ -320,6 +334,7 @@ export default function Page() {
       </main>
 
       {audit && <Audit snap={snap} onClose={() => setAudit(false)} />}
+      {toast && <div className="toast" role="status">{toast}</div>}
     </>
   );
 }

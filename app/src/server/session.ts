@@ -11,11 +11,13 @@ import { INTAKE_A, plan, POST_MORTEM_A } from "../fixtures/scenarioA.llm";
 type Session = { orch: Orchestrator; repo: Repo; ticks: Tick[]; day: number; memory: AgentMemory };
 const g = globalThis as unknown as { __otc?: Promise<Session> };
 
+const dbState = globalThis as unknown as { __otcDb?: string };
+
 export function providers() {
   const e = process.env;
   return {
     llm: e.LLM_PROVIDER === "xai" && e.XAI_API_KEY ? "xai" : "mock",
-    db: e.MONGODB_URI ? "atlas" : "in-memory",
+    db: dbState.__otcDb ?? (e.MONGODB_URI ? "mongo (connecting)" : "in-memory"),
     memory: e.MEMORY_PROVIDER === "cognee" && e.COGNEE_API_KEY ? "cognee-cloud" : "mock",
     compute: e.COMPUTE_PROVIDER === "archil" && e.ARCHIL_API_KEY ? "archil" : "local",
   };
@@ -23,7 +25,10 @@ export function providers() {
 
 async function create(memory?: AgentMemory): Promise<Session> {
   const { ticks, headlines } = generateScenarioA();
-  const repo = await repoFromEnv().catch(() => new MemoryRepo());
+  const maskErr = (m: string) => m.replace(/\/\/[^\s@/]+:[^\s@]+@/g, "//***@").slice(0, 120);
+  const repo = await repoFromEnv()
+    .then((r) => { dbState.__otcDb = process.env.MONGODB_URI ? "mongo" : "in-memory"; return r; })
+    .catch((e: Error) => { dbState.__otcDb = `in-memory (mongo failed: ${maskErr(e.message)})`; console.error("[otc] MongoDB unavailable, falling back to in-memory:", maskErr(e.message)); return new MemoryRepo(); });
   for (const h of headlines) await repo.insert("news", { ...h });
   const mock = new MockLlm({
     intake: INTAKE_A,

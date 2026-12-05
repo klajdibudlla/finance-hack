@@ -40,7 +40,7 @@ export async function POST(req: Request) {
 async function snapshot(s: Awaited<ReturnType<typeof session>>) {
   const o = s.orch;
   return {
-    providers: providers(), day: s.day, pending: o.pending, trade: o.trade, plan: o.plan, monitor: o.monitor, alerts: o.alerts,
+    providers: providers(), memoryErrors: s.memory.remoteErrors, day: s.day, pending: o.pending, trade: o.trade, plan: o.plan, monitor: o.monitor, alerts: o.alerts,
     postMortem: o.postMortem, audit: await s.repo.auditFor(null), lessons: s.memory.lessons, trust: s.memory.trust, cards: s.memory.cards,
   };
 }

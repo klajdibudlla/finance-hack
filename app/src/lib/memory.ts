@@ -178,10 +178,19 @@ export class CogneeCloud implements CogneeClient {
   async cognify(datasets: string[]) {
     await this.post("/cognify", { datasets, run_in_background: false });
   }
-  async search(query: string, datasets: string[], searchType = "HYBRID_COMPLETION" as const) {
+  async search(query: string, datasets: string[], searchType: "HYBRID_COMPLETION" | "GRAPH_COMPLETION" | "CHUNKS" | "CHUNKS_LEXICAL" = "CHUNKS") {
+    // Live shape (verified on a tenant): [{dataset_id, dataset_name, search_result: [string | {text,...}]}]
     const out = (await this.post("/search", { query, datasets, search_type: searchType })) as unknown;
-    const arr = Array.isArray(out) ? out : [];
-    return arr.map((x: unknown) => ({ text: typeof x === "string" ? x : JSON.stringify(x), dataset: datasets.join(",") }));
+    const hits: MemoryHit[] = [];
+    for (const group of Array.isArray(out) ? out : []) {
+      const g = group as { dataset_name?: string; search_result?: unknown };
+      const results = Array.isArray(g.search_result) ? g.search_result : g.search_result == null ? [] : [g.search_result];
+      for (const r of results) {
+        const text = typeof r === "string" ? r : typeof (r as { text?: unknown })?.text === "string" ? (r as { text: string }).text : JSON.stringify(r);
+        hits.push({ text, dataset: g.dataset_name ?? datasets.join(",") });
+      }
+    }
+    return hits;
   }
 }
 
@@ -211,8 +220,13 @@ export class AgentMemory {
     this.lessons.push(lesson);
     this.trust = updateTrust(this.trust, lesson);
     const ds = datasetFor(lesson.scope, lesson.ownerId);
-    await this.client.addText(ds, [`[lesson ${lesson.lessonId} trade ${lesson.tradeId}] ${lesson.text}`], ["lesson"]);
-    await this.client.cognify([ds]);
+    await this.remote(() => this.client.addText(ds, [`[lesson ${lesson.lessonId} trade ${lesson.tradeId}] ${lesson.text}`], ["lesson"]).then(() => this.client.cognify([ds])));
+  }
+
+  /** Remote memory must never break the trading flow: local lessons/trust are authoritative, Cognee is best-effort. */
+  remoteErrors: string[] = [];
+  private async remote<T>(fn: () => Promise<T>): Promise<T | null> {
+    try { return await fn(); } catch (e) { this.remoteErrors.push((e as Error).message.slice(0, 200)); return null; }
   }
 
   /** PM-only action: copy a desk lesson into team memory. */
@@ -222,12 +236,13 @@ export class AgentMemory {
     const promoted = Lesson.parse({ ...l, lessonId: `${l.lessonId}-team`, scope: "team", ownerId: this.ids.teamId, createdAt: now, promotedFrom: l.lessonId });
     this.lessons.push(promoted);
     const ds = datasetFor("team", this.ids.teamId);
-    await this.client.addText(ds, [`[team lesson ${promoted.lessonId}] ${promoted.text}`], ["lesson", "team"]);
-    await this.client.cognify([ds]);
+    await this.remote(() => this.client.addText(ds, [`[team lesson ${promoted.lessonId}] ${promoted.text}`], ["lesson", "team"]).then(() => this.client.cognify([ds])));
     return promoted;
   }
 
-  recall(query: string) {
-    return this.client.search(query, this.datasets());
+  /** Search each scope separately so a missing dataset (nothing written yet) doesn't fail the others. */
+  async recall(query: string): Promise<MemoryHit[]> {
+    const per = await Promise.all(this.datasets().map((d) => this.remote(() => this.client.search(query, [d])).then((h) => h ?? [])));
+    return per.flat();
   }
 }

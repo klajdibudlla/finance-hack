@@ -7,7 +7,7 @@ Tenor is an AI copilot for a rates PM: describe a trade idea in plain words, and
 - Live app: https://finance-hack-black.vercel.app
 - Code: https://github.com/klajdibudlla/finance-hack
 - Coder: development, the running app and the thesis monitor worker all ran in the Coder workspace; template at `coder/template/main.tf`
-- Demo video: _to be added_
+- Demo video: https://finance-hack-black.vercel.app/demo.mp4
 - Health (providers): https://finance-hack-black.vercel.app/api/health
 
 ## Problem

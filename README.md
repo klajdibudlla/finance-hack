@@ -6,7 +6,7 @@ Tenor turns a rates PM's trade idea, written in plain words, into a booked OTC t
 
 - **Live app:** https://finance-hack-black.vercel.app (health: [/api/health](https://finance-hack-black.vercel.app/api/health))
 - **Coder:** development, the running app and the thesis monitor worker all ran in the Coder workspace `klajdibudlla/tech-stack-builder-d7c6`; the template is at [coder/template/main.tf](coder/template/main.tf)
-- **Demo video:** _link to be added_
+- **Demo video:** https://finance-hack-black.vercel.app/demo.mp4
 - **Submission write-up:** [SUBMISSION.md](SUBMISSION.md) · **Product spec and status:** [PRD.md](PRD.md)
 
 > Market data is a simulated replay (synthetic SOFR curve and news headlines), and booking goes to a mock OMS. No real trades are placed.

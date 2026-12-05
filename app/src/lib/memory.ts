@@ -169,7 +169,11 @@ export class CogneeCloud implements CogneeClient {
       },
       body: JSON.stringify(body),
     });
-    if (!res.ok) throw new Error(`cognee ${path} ${res.status}: ${await res.text()}`);
+    if (!res.ok) {
+      const body = await res.text();
+      if (path === "/search" && res.status === 404 && /not found/i.test(body)) return []; // dataset not created yet = no memories
+      throw new Error(`cognee ${path} ${res.status}: ${body}`);
+    }
     return res.json().catch(() => null);
   }
   async addText(datasetName: string, texts: string[], nodeSet?: string[]) {

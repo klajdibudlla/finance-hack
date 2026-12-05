@@ -6,7 +6,7 @@ type Snap = any;
 const PROMPT = "Put on a 2s10s steepener, 100k DV01, cleared at LCH. Thesis: term premium rebuilds as Treasury supply stays heavy and the Fed cuts the front end.";
 const fmt = (n?: number) => (n === undefined || n === null ? "-" : n.toLocaleString("en-US", { maximumFractionDigits: 0 }));
 const money = (n?: number) => (n === undefined ? "-" : `${n < 0 ? "−" : ""}$${fmt(Math.abs(n))}`);
-const hue = (s: string) => (s === "BROKEN" ? "#ff8a8a" : s === "WEAKENING" ? "#fcd34d" : "#6ee7a8");
+const hue = (s: string) => (s === "BROKEN" ? "#dc2626" : s === "WEAKENING" ? "#b45309" : "#047857");
 const short = (id: string) => id.replace(/^P\d-/, "");
 
 function Ring({ status }: { status: string }) {
@@ -14,8 +14,8 @@ function Ring({ status }: { status: string }) {
   const c = 2 * Math.PI * 19;
   return (
     <svg width="48" height="48" viewBox="0 0 48 48" aria-label={status}>
-      <circle cx="24" cy="24" r="19" stroke="rgba(255,255,255,.14)" strokeWidth="5" fill="none" />
-      <circle className="ring-arc" cx="24" cy="24" r="19" stroke={hue(status)} strokeWidth="5" fill="none" strokeLinecap="round" strokeDasharray={`${c * pct} ${c}`} transform="rotate(-90 24 24)" style={{ filter: `drop-shadow(0 0 5px ${hue(status)}88)` }} />
+      <circle cx="24" cy="24" r="19" stroke="rgba(15,23,42,.08)" strokeWidth="5" fill="none" />
+      <circle className="ring-arc" cx="24" cy="24" r="19" stroke={hue(status)} strokeWidth="5" fill="none" strokeLinecap="round" strokeDasharray={`${c * pct} ${c}`} transform="rotate(-90 24 24)" style={{ filter: `drop-shadow(0 1px 4px ${hue(status)}55)` }} />
     </svg>
   );
 }

@@ -129,7 +129,14 @@ export const MonitoringPlan = z
   })
   .refine((p) => Math.abs(p.pillars.reduce((s, x) => s + x.weight, 0) - 1) < 1e-6, {
     message: "pillar weights must sum to 1",
-  });
+  })
+  .refine(
+    (p) => {
+      const ids = [...p.pillars.map((x) => x.pillarId), ...p.pillars.flatMap((x) => x.indicators.map((i) => i.indicatorId))];
+      return new Set(ids).size === ids.length;
+    },
+    { message: "pillarId and indicatorId values must be unique" },
+  );
 export type MonitoringPlan = z.infer<typeof MonitoringPlan>;
 
 export const Evidence = z.object({

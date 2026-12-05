@@ -16,7 +16,7 @@ const dbState = globalThis as unknown as { __otcDb?: string };
 export function providers() {
   const e = process.env;
   return {
-    llm: e.LLM_PROVIDER === "xai" && e.XAI_API_KEY ? "xai" : "mock",
+    llm: e.LLM_PROVIDER === "gemini" && e.GEMINI_API_KEY ? `gemini:${e.GEMINI_MODEL || "gemini-3.8-flash"}${e.GEMINI_FALLBACK_MODEL ? ` (fallback ${e.GEMINI_FALLBACK_MODEL}, then mock)` : " (fallback mock)"}` : e.LLM_PROVIDER === "xai" && e.XAI_API_KEY ? "xai" : "mock",
     db: dbState.__otcDb ?? (e.MONGODB_URI ? "mongo (connecting)" : "in-memory"),
     memory: e.MEMORY_PROVIDER === "cognee" && e.COGNEE_API_KEY ? "cognee-cloud" : "mock",
     compute: e.COMPUTE_PROVIDER === "archil" && e.ARCHIL_API_KEY ? "archil" : "local",
@@ -33,10 +33,11 @@ async function create(memory?: AgentMemory): Promise<Session> {
   const mock = new MockLlm({
     intake: INTAKE_A,
     thesis: (u) => { const j = JSON.parse(u); return plan(j.tradeId, j.reviewDate); },
-    post_mortem: (u) => POST_MORTEM_A("T-00001", u.replace(/^FACTS: /, "")),
+    post_mortem: (u) => POST_MORTEM_A("T-00001", (u.match(/^FACTS: (.*)$/m)?.[1] ?? "")),
   });
+  const chain = llmFromEnv(mock);
   const mem = memory ?? new AgentMemory(cogneeFromEnv(), { agentId: "otc-1", userId: "klajdi", teamId: "rates-desk" });
-  const orch = new Orchestrator({ llm: llmFromEnv(mock), repo, oms: new MockOms(), compute: computeFromEnv(), memory: mem, entryTick: ticks[0], headlines, now: () => new Date().toISOString() });
+  const orch = new Orchestrator({ llm: chain.primary, llmFallbacks: chain.fallbacks, repo, oms: new MockOms(), compute: computeFromEnv(), memory: mem, entryTick: ticks[0], headlines, now: () => new Date().toISOString() });
   return { orch, repo, ticks, day: 0, memory: mem };
 }
 

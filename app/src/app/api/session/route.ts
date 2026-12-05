@@ -39,10 +39,12 @@ export async function POST(req: Request) {
   }
 }
 
+const o0 = (s: Awaited<ReturnType<typeof session>>) => s.orch.llmServed;
+
 async function snapshot(s: Awaited<ReturnType<typeof session>>) {
   const o = s.orch;
   return {
-    providers: providers(), memoryErrors: s.memory.remoteErrors, day: s.day, pending: o.pending, trade: o.trade, plan: o.plan, monitor: o.monitor, alerts: o.alerts,
+    providers: providers(), memoryErrors: s.memory.remoteErrors, llmServed: o0(s), day: s.day, pending: o.pending, trade: o.trade, plan: o.plan, monitor: o.monitor, alerts: o.alerts,
     postMortem: o.postMortem, audit: await s.repo.auditFor(null), lessons: s.memory.lessons, trust: s.memory.trust, cards: s.memory.cards,
   };
 }

@@ -36,7 +36,7 @@ export default function Page() {
     const r = await fetch("/api/session", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     const j = await r.json();
     if (j.error) setErr(typeof j.error === "string" ? j.error : JSON.stringify(j.error));
-    else setS(j);
+    else { setS(j); if (j.result?.kind === "clarify") setErr(`The agent needs one thing first: ${j.result.question}`); }
   };
   const replay = () => {
     setRunning(true);
@@ -68,7 +68,11 @@ export default function Page() {
           <span className="stats">
             <span>day <b>{s?.day ?? 0}</b></span>
             <span>health <b>{health ?? "-"}</b></span>
-            {s && <span>{Object.entries(s.providers).map(([k, v]) => `${k}: ${v}`).join(" · ")}</span>}
+            {s && Object.entries(s.providers).map(([k, v]: any) => {
+              const live = !/^(mock|in-memory|local)/.test(v);
+              return <span key={k} className={`prov ${live ? "live" : "mock"}`} title={String(v)}><i />{k} {live ? "live" : "mock"}</span>;
+            })}
+            {s?.llmServed?.length ? <span title="Model that served the latest LLM call">last call: <b>{s.llmServed[s.llmServed.length - 1].label}</b></span> : null}
           </span>
           <span className="spacer" />
           <button className="ghost" onClick={() => setAudit(true)}>Audit log · {s?.audit?.length ?? 0}</button>

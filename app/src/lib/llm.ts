@@ -9,6 +9,8 @@ import type { z } from "zod";
 export type LlmTask = "intake" | "thesis" | "sentiment" | "pm_reply" | "post_mortem" | "lesson";
 
 export interface LlmClient {
+  /** Human label shown in health/audit, e.g. "gemini:gemini-4-hydrogen" or "mock". */
+  readonly label?: string;
   complete(task: LlmTask, system: string, user: string): Promise<string>; // returns raw JSON text
 }
 
@@ -50,6 +52,7 @@ export async function callStructured<T extends z.ZodTypeAny>(
 
 /** xAI Grok over the OpenAI-compatible API. Temperature 0 for parsing/booking tasks. */
 export class XaiLlm implements LlmClient {
+  get label() { return `xai:${this.model}`; }
   constructor(private apiKey: string, private model = process.env.XAI_MODEL ?? "grok-4", private baseURL = "https://api.x.ai/v1") {}
   async complete(task: LlmTask, system: string, user: string) {
     const { default: OpenAI } = await import("openai");
@@ -69,6 +72,7 @@ export class XaiLlm implements LlmClient {
 
 /** Deterministic mock: canned JSON per task, keyed by the scenario. Used for tests and keyless demo. */
 export class MockLlm implements LlmClient {
+  readonly label = "mock";
   calls: { task: LlmTask; user: string }[] = [];
   constructor(private responses: Partial<Record<LlmTask, string | ((user: string) => string)>>) {}
   async complete(task: LlmTask, _system: string, user: string) {
@@ -79,6 +83,62 @@ export class MockLlm implements LlmClient {
   }
 }
 
-export function llmFromEnv(mock: LlmClient, env = process.env): LlmClient {
-  return env.LLM_PROVIDER === "xai" && env.XAI_API_KEY ? new XaiLlm(env.XAI_API_KEY, env.XAI_MODEL) : mock;
+/** Gemini over REST v1beta generateContent (x-goog-api-key). JSON mode via responseMimeType. Retries 429/5xx with backoff. */
+export class GeminiLlm implements LlmClient {
+  get label() { return `gemini:${this.model}`; }
+  constructor(
+    private apiKey: string,
+    readonly model: string,
+    private opts: { retries?: number; timeoutMs?: number; baseDelayMs?: number; endpoint?: string } = {},
+  ) {}
+  async complete(task: LlmTask, system: string, user: string) {
+    const { retries = 3, timeoutMs = 25_000, baseDelayMs = 700, endpoint = "https://generativelanguage.googleapis.com/v1beta" } = this.opts;
+    const body = JSON.stringify({
+      systemInstruction: { parts: [{ text: system }] },
+      contents: [{ role: "user", parts: [{ text: user }] }],
+      generationConfig: { temperature: task === "intake" || task === "pm_reply" ? 0 : 0.2, responseMimeType: "application/json", maxOutputTokens: 4096 },
+    });
+    let lastErr = "";
+    for (let attempt = 0; attempt < retries; attempt++) {
+      try {
+        const res = await fetch(`${endpoint}/models/${encodeURIComponent(this.model)}:generateContent`, {
+          method: "POST",
+          headers: { "x-goog-api-key": this.apiKey, "Content-Type": "application/json" },
+          body,
+          signal: AbortSignal.timeout(timeoutMs),
+        });
+        if (res.ok) {
+          const j = (await res.json()) as { candidates?: { content?: { parts?: { text?: string; thought?: boolean }[] } }[] };
+          const text = (j.candidates?.[0]?.content?.parts ?? []).filter((p) => !p.thought).map((p) => p.text ?? "").join("");
+          if (!text.trim()) throw new Error("empty response");
+          return stripFence(text);
+        }
+        lastErr = `HTTP ${res.status}`;
+        if (![429, 500, 502, 503, 504].includes(res.status)) throw new GeminiFatal(`${this.model} ${lastErr}`);
+        const ra = Number(res.headers.get("retry-after"));
+        await sleep(Number.isFinite(ra) && ra > 0 ? Math.min(ra * 1000, 5000) : baseDelayMs * 2 ** attempt);
+      } catch (e) {
+        if (e instanceof GeminiFatal) throw e;
+        lastErr = (e as Error).message;
+        if (attempt < retries - 1) await sleep(baseDelayMs * 2 ** attempt);
+      }
+    }
+    throw new Error(`${this.model} unavailable after ${retries} tries (${lastErr})`);
+  }
+}
+class GeminiFatal extends Error {}
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+export const stripFence = (t: string) => t.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
+
+export interface LlmChain { primary: LlmClient; fallbacks: LlmClient[] }
+
+/** LLM_PROVIDER=gemini -> Gemini primary model, then fallback model, then the deterministic mock. Never crashes the demo. */
+export function llmFromEnv(mock: LlmClient, env: Record<string, string | undefined> = process.env): LlmChain {
+  if (env.LLM_PROVIDER === "gemini" && env.GEMINI_API_KEY) {
+    const models = [env.GEMINI_MODEL || "gemini-3.8-flash", env.GEMINI_FALLBACK_MODEL].filter((m, i, a): m is string => !!m && a.indexOf(m) === i);
+    const [first, ...rest] = models.map((m) => new GeminiLlm(env.GEMINI_API_KEY!, m));
+    return { primary: first, fallbacks: [...rest, mock] };
+  }
+  if (env.LLM_PROVIDER === "xai" && env.XAI_API_KEY) return { primary: new XaiLlm(env.XAI_API_KEY, env.XAI_MODEL), fallbacks: [mock] };
+  return { primary: mock, fallbacks: [] };
 }

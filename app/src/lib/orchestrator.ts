@@ -6,7 +6,9 @@
 import { addYears, naiveSpot, addDays } from "./calendar";
 import { interpPar, round, spread2s10s } from "./curve";
 import { autoFix, MockOms, type BookedTrade } from "./booking";
-import { callStructured, promptHash, type LlmClient } from "./llm";
+import { callStructured, promptHash, type LlmClient, type LlmTask } from "./llm";
+import type { z } from "zod";
+import { INTAKE_SYSTEM, PM_REPLY_SYSTEM, POST_MORTEM_SYSTEM, THESIS_SYSTEM } from "./prompts";
 import type { ComputeRunner } from "./compute";
 import type { Repo } from "./store";
 import { AgentMemory, Lesson } from "./memory";
@@ -28,10 +30,32 @@ export class Orchestrator {
   alerts: Alert[] = [];
   postMortem: string | null = null;
   private gateSeq = 0;
+  /** Which model actually served each LLM call (after retries and fallbacks). */
+  llmServed: { task: LlmTask; label: string; attempts: number; fellBackFrom: string[] }[] = [];
+
+  /** Try the primary client (which retries 429/503 itself), then each fallback; every attempt is Zod-validated. Never crashes the demo until the chain is exhausted. */
+  private async call<T extends z.ZodTypeAny>(task: LlmTask, schema: T, system: string, user: string) {
+    const chain = [this.d.llm, ...(this.d.llmFallbacks ?? [])];
+    const failed: string[] = [];
+    let lastErr: unknown;
+    for (const client of chain) {
+      const label = client.label ?? "llm";
+      try {
+        const r = await callStructured(client, task, schema, system, user);
+        this.llmServed.push({ task, label, attempts: r.attempts, fellBackFrom: failed });
+        if (failed.length) await this.audit("SYSTEM", "llm.fallback", `${task}: ${failed.join(", ")} failed, served by ${label}`, { task }, { label });
+        return r;
+      } catch (e) {
+        failed.push(`${label} (${(e as Error).message.slice(0, 90)})`);
+        lastErr = e;
+      }
+    }
+    throw lastErr;
+  }
 
   constructor(
     private d: {
-      llm: LlmClient; repo: Repo; oms: MockOms; compute: ComputeRunner; memory: AgentMemory;
+      llm: LlmClient; llmFallbacks?: LlmClient[]; repo: Repo; oms: MockOms; compute: ComputeRunner; memory: AgentMemory;
       entryTick: Tick; headlines: Headline[]; scorer?: SentimentScorer; now: () => string;
     },
   ) {}
@@ -50,7 +74,7 @@ export class Orchestrator {
 
   /** Stage 1-2: free text -> ticket preview (Gate 1) or one bundled clarifying question. */
   async intake(text: string, tradeDate: string) {
-    const r = await callStructured(this.d.llm, "intake", IntakeResult, "Map the PM's idea to a product template. JSON only.", text);
+    const r = await this.call("intake", IntakeResult, INTAKE_SYSTEM, text);
     await this.audit("AGENT", "intake.parse", "Parsed PM free text into a trade idea", { text }, r.value, r.promptHash);
     if (r.value.kind === "clarify") return { kind: "clarify" as const, question: r.value.question };
     const idea = r.value;
@@ -99,8 +123,8 @@ export class Orchestrator {
   /** Stage 4: thesis -> plan, reweighted by learned trust (self-improvement), then Gate 2. */
   private async proposePlan() {
     const recalled = await this.d.memory.recall(this.trade!.ticket.thesisText);
-    const r = await callStructured(this.d.llm, "thesis", MonitoringPlan, "Split thesis into 2-5 falsifiable pillars using ONLY catalog series. JSON only.",
-      JSON.stringify({ tradeId: this.trade!.tradeId, thesis: this.trade!.ticket.thesisText, lessons: recalled.map((h) => h.text), reviewDate: addDays(this.trade!.ticket.tradeDate, 30) }));
+    const r = await this.call("thesis", MonitoringPlan, THESIS_SYSTEM,
+      JSON.stringify({ tradeId: this.trade!.tradeId, thesis: this.trade!.ticket.thesisText, entryLevels: this.d.entryTick.values, lessons: recalled.map((h) => h.text), reviewDate: addDays(this.trade!.ticket.tradeDate, 30) }));
     const { pillars, changes } = await import("./memory").then((m) => m.reweightPillars(r.value.pillars, this.d.memory.trust));
     const plan = MonitoringPlan.parse({ ...r.value, pillars });
     await this.audit("AGENT", "plan.propose", "Decomposed thesis; weights adjusted by learned indicator trust", { recalled: recalled.length }, { plan, weightChanges: changes }, r.promptHash);
@@ -138,7 +162,7 @@ export class Orchestrator {
     let action: PmAction | null =
       /take it off|unwind|close it|get out/.test(t) ? { action: "UNWIND" } : /^hold\b/.test(t) ? { action: "HOLD" } : /cut half|halve/.test(t) ? { action: "REDUCE", fraction: 0.5 } : null;
     let ph: string | null = null;
-    if (!action) { const r = await callStructured(this.d.llm, "pm_reply", PmAction, "Parse PM reply into an action. JSON only.", reply); action = r.value; ph = r.promptHash; }
+    if (!action) { const r = await this.call("pm_reply", PmAction, PM_REPLY_SYSTEM, reply); action = r.value; ph = r.promptHash; }
     await this.audit("PM", "gate3.decide", `PM replied "${reply}"`, { alertId: (g.payload as Alert).alertId }, action, ph);
     if (action.action !== "UNWIND") return { action };
     const curve = curveFromTick(exitTick);
@@ -158,14 +182,25 @@ export class Orchestrator {
     const exit = spread2s10s(curveFromTick(p.exitTick));
     const allowed = [round(entry, 1), round(exit, 1), round(exit - entry, 1), Math.round(p.realizedPnlEstimate)];
     const facts = `Entry 2s10s ${allowed[0]}bp, exit ${allowed[1]}bp (${allowed[2]}bp); realized P&L $${allowed[3]}.`;
-    const r = await callStructured(this.d.llm, "post_mortem", PostMortem, "Write a ~150 word post-mortem. Quote ONLY the numbers in FACTS.", `FACTS: ${facts}`);
-    assertNumbersSourced(r.value.text, allowed, this.trade!.tradeId);
-    this.postMortem = r.value.text;
-    await this.audit("AGENT", "postmortem.write", "Post-mortem from pricer/observation facts only", { facts }, r.value.text, r.promptHash);
+    const broken = this.plan!.pillars.filter((p) => this.monitor!.pillars[p.pillarId] === "BROKEN").map((p) => p.pillarId);
+    const held = this.plan!.pillars.filter((p) => this.monitor!.pillars[p.pillarId] !== "BROKEN").map((p) => p.pillarId);
+    const qualitative = `Broke: ${broken.join(", ") || "none"}. Held: ${held.join(", ") || "none"}.`;
+    let pmText: string, pmHash: string | null = null, pmWhy = "Post-mortem from pricer/observation facts only";
+    try {
+      const r = await this.call("post_mortem", PostMortem, POST_MORTEM_SYSTEM, `TRADE: ${this.trade!.tradeId}\nFACTS: ${facts}\nQUALITATIVE: ${qualitative}`);
+      assertNumbersSourced(r.value.text, allowed, this.trade!.tradeId);
+      pmText = r.value.text; pmHash = r.promptHash;
+    } catch (e) {
+      // guardrail or model failure: fall back to a deterministic template that only uses sourced numbers
+      pmText = `SIMULATED. ${this.trade!.tradeId} 2s10s steepener closed on the PM's instruction. ${facts} ${qualitative}`;
+      pmWhy = `Deterministic fallback post-mortem (${(e as Error).message.slice(0, 100)})`;
+    }
+    this.postMortem = pmText;
+    await this.audit("AGENT", "postmortem.write", pmWhy, { facts }, pmText, pmHash);
     const lesson = this.deriveLesson();
     await this.d.memory.writeLesson(lesson, this.d.now());
     await this.audit("AGENT", "memory.lesson", "Lesson written; indicator trust updated", lesson, this.d.memory.trust);
-    return { postMortem: r.value.text, lesson, trust: this.d.memory.trust };
+    return { postMortem: pmText, lesson, trust: this.d.memory.trust };
   }
 
   /** Deterministic lesson: indicators that broke first get +1, later breaks +0.5, never-broke on a losing trade -0.5. */
@@ -189,7 +224,7 @@ export class Orchestrator {
 
 /** Guardrail: no number in a post-mortem that did not come from the pricer or an observation row. */
 export function assertNumbersSourced(text: string, allowed: number[], tradeId: string) {
-  const cleaned = text.replace(tradeId, "").replace(/\d+[sy](?=\d|\b)/g, "").replace(/\b(?:19|20)\d\d-\d\d-\d\d\b/g, "");
+  const cleaned = text.replace(tradeId, "").replace(/\b[PI]\d-[\w-]+/g, "").replace(/\d+[sy](?=\d|\b)/g, "").replace(/\b(?:19|20)\d\d-\d\d-\d\d\b/g, "");
   const nums = (cleaned.match(/-?\$?\d[\d,]*(?:\.\d+)?/g) ?? []).map((n) => Number(n.replace(/[$,]/g, "")));
   const bad = nums.filter((n) => !allowed.some((a) => Math.abs(a - n) < 1e-6));
   if (bad.length) throw new Error(`post-mortem quotes unsourced numbers: ${bad.join(", ")}`);

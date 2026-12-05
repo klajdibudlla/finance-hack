@@ -111,6 +111,7 @@ export default function Page() {
 
   // editable copy of the proposed plan (Gate 2)
   const gate = snap?.pending ?? null;
+  const ticket: Json | null = snap?.trade?.ticket ?? (gate?.kind === "CONFIRM_TICKET" ? gate.payload : null);
   const gateId = gate?.gateId;
   useEffect(() => { if (gate?.kind === "APPROVE_PLAN") { setDraft(JSON.parse(JSON.stringify(gate.payload.plan))); setEdited(false); } else setDraft(null); }, [gateId]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -251,7 +252,7 @@ export default function Page() {
         <div className="grid">
           <div>
             <section className="card" aria-label="Ticket">
-              <h2>Ticket {snap?.trade && <span className="badge ok">{snap.trade.status}</span>}</h2>
+              <h2>Ticket {snap?.trade && <span className="badge ok">{snap.trade.status}</span>}{ticket && <span style={{ marginLeft: "auto" }}><CopyTicket ticket={ticket} /></span>}</h2>
               <TicketView snap={snap} gate={gate} working={working && !snap?.trade && !gate} />
             </section>
 
@@ -321,6 +322,18 @@ export default function Page() {
       {audit && <Audit snap={snap} onClose={() => setAudit(false)} />}
     </>
   );
+}
+
+function ticketText(t: Json): string {
+  const head = `${t.template.replace("_", " ").toLowerCase()} | ${t.direction.toLowerCase()} | ${t.clearingVenue} | trade date ${t.tradeDate} | ${money(t.targetDv01)}/bp per leg`;
+  const legs = t.legs.map((l: Json) => `${l.payReceive === "PAY_FIXED" ? "Pay" : "Receive"} ${l.tenorYears}y SOFR, notional ${money(l.notional).slice(1)}, fixed ${l.fixedRate === null ? "at market" : `${fmt(l.fixedRate, 3)}%`}, ${l.effective} to ${l.maturity}`);
+  return [head, ...legs].join("\n");
+}
+
+function CopyTicket({ ticket }: { ticket: Json }) {
+  const [copied, setCopied] = useState(false);
+  useEffect(() => { if (!copied) return; const id = setTimeout(() => setCopied(false), 1500); return () => clearTimeout(id); }, [copied]);
+  return <Btn small quiet onClick={() => { navigator.clipboard.writeText(ticketText(ticket)).then(() => setCopied(true), () => {}); }}>{copied ? "Copied" : "Copy"}</Btn>;
 }
 
 function TicketView({ snap, gate, working }: { snap: Snap | null; gate: Snap["pending"]; working: boolean }) {

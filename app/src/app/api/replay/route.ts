@@ -1,6 +1,8 @@
 /** SSE: advance the replay clock one simulated day per interval until a gate opens or the trade ends. */
 import { session } from "@/server/session";
 
+export const runtime = "nodejs";
+export const maxDuration = 60;
 export const dynamic = "force-dynamic";
 
 export async function GET(req: Request) {

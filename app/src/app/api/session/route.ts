@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { providers, resetKeepMemory, session, SCENARIO_A } from "@/server/session";
 
+export const runtime = "nodejs";
+export const maxDuration = 60;
 const Body = z.discriminatedUnion("action", [
   z.object({ action: z.literal("intake"), text: z.string().min(1), tradeDate: z.string().default(SCENARIO_A.tradeDate) }),
   z.object({ action: z.literal("confirmTicket"), gateId: z.string() }),

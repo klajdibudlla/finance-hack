@@ -1,0 +1,22 @@
+:root { --glass: rgba(255,255,255,0.14); --edge: rgba(255,255,255,0.35); --ink: #f5f7ff; --muted: rgba(245,247,255,0.65);
+  --ok: #4ade80; --warn: #fbbf24; --bad: #f87171; font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, sans-serif; }
+* { box-sizing: border-box; }
+body { margin: 0; min-height: 100vh; color: var(--ink);
+  background: radial-gradient(1200px 800px at 10% 10%, #4f46e5 0%, transparent 60%), radial-gradient(1000px 700px at 90% 20%, #0ea5e9 0%, transparent 55%),
+              radial-gradient(900px 700px at 50% 100%, #9333ea 0%, transparent 60%), #0b1020; }
+.glass { background: var(--glass); border: 1px solid var(--edge); border-radius: 22px; backdrop-filter: blur(24px) saturate(160%);
+  -webkit-backdrop-filter: blur(24px) saturate(160%); box-shadow: 0 10px 40px rgba(0,0,0,0.25), inset 0 1px 0 rgba(255,255,255,0.35); padding: 16px; }
+.grid { display: grid; grid-template-columns: 1.1fr 1.2fr 1fr; grid-template-rows: auto 1fr; gap: 16px; padding: 16px; height: 100vh; }
+.top { grid-column: 1 / -1; display: flex; align-items: center; gap: 12px; }
+.pill { padding: 4px 12px; border-radius: 999px; font-size: 12px; font-weight: 700; letter-spacing: .06em; }
+.sim { background: rgba(251,191,36,.25); border: 1px solid var(--warn); color: #fde68a; }
+.muted { color: var(--muted); font-size: 13px; }
+button { background: rgba(255,255,255,.22); color: var(--ink); border: 1px solid var(--edge); border-radius: 12px; padding: 8px 14px; cursor: pointer; font-weight: 600; }
+button.primary { background: rgba(99,102,241,.6); }
+textarea, input { width: 100%; background: rgba(0,0,0,.2); color: var(--ink); border: 1px solid var(--edge); border-radius: 12px; padding: 10px; font: inherit; }
+.col { display: flex; flex-direction: column; gap: 12px; overflow: auto; }
+.rings { display: flex; gap: 14px; flex-wrap: wrap; }
+.sheet { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); width: min(640px, 92vw); z-index: 10; }
+.drawer { position: fixed; top: 0; right: 0; height: 100vh; width: min(520px, 95vw); overflow: auto; z-index: 20; border-radius: 22px 0 0 22px; }
+.sev-CRITICAL { border-color: var(--bad); } .sev-WARN { border-color: var(--warn); } .sev-INFO { border-color: var(--ok); }
+table { width: 100%; font-size: 12px; border-collapse: collapse; } td { padding: 3px 4px; border-bottom: 1px solid rgba(255,255,255,.1); }

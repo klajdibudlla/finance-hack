@@ -9,7 +9,8 @@
     "start": "next start",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
-    "demo": "next dev -p 3000"
+    "demo": "next dev -p 3000",
+    "monitor": "node scripts/monitor.mjs"
   },
   "dependencies": {
     "mongodb": "^6.10.0",

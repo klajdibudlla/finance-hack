@@ -97,6 +97,7 @@ export default function Page() {
   const [audit, setAudit] = useState(false);
   const [draft, setDraft] = useState<Json | null>(null);
   const [edited, setEdited] = useState(false);
+  const [comment, setComment] = useState("");
   const traceRef = useRef<Trace[]>([]);
 
   const pushTrace = useCallback((e: Trace) => {
@@ -185,7 +186,7 @@ export default function Page() {
       };
       case 2: return { title: "Review the ticket", why: "Nothing is booked yet. Check legs, DV01 and clearing, then confirm to send it to the booking system.", action: <Btn primary busy={busy === "confirmTicket"} busyLabel="Booking…" disabled={!idle} onClick={() => run("confirmTicket", { action: "confirmTicket", gateId: snap.pending!.gateId })}>Confirm &amp; book</Btn> };
       case 3: return { title: "Booking and drafting the plan", why: "The trade is booked. The assistant is turning your thesis into pillars with measurable indicators and thresholds.", action: <Btn primary busy busyLabel="Drafting plan…" onClick={() => {}}>Working</Btn> };
-      case 4: return { title: "Approve the monitoring plan", why: "These pillars and thresholds decide when you get alerted. Adjust weights or thresholds if you disagree, then approve to start monitoring.", action: <Btn primary busy={busy === "approvePlan"} busyLabel="Starting monitor…" disabled={!idle} onClick={() => run("approvePlan", { action: "approvePlan", gateId: snap.pending!.gateId, plan: edited ? normalised() : undefined })}>{edited ? "Approve edited plan" : "Approve plan"}</Btn> };
+      case 4: return { title: "Approve the monitoring plan", why: "These pillars and thresholds decide when you get alerted. Adjust weights or thresholds if you disagree, then approve to start monitoring.", body: <textarea aria-label="Optional note for the audit log" placeholder="Optional note for the audit log, e.g. why you changed a threshold" value={comment} onChange={(e) => setComment(e.target.value)} maxLength={500} />, action: <Btn primary busy={busy === "approvePlan"} busyLabel="Starting monitor…" disabled={!idle} onClick={() => { run("approvePlan", { action: "approvePlan", gateId: snap.pending!.gateId, plan: edited ? normalised() : undefined, comment: comment.trim() || undefined }); setComment(""); }}>{edited ? "Approve edited plan" : "Approve plan"}</Btn> };
       case 5: return {
         title: "Monitoring the thesis", why: snap.day === 0 ? "Run the replay to watch the thesis day by day. It pauses when something needs your decision." : `Day ${snap.day} of ${snap.totalDays - 1}. The replay pauses when something needs your decision.`,
         action: <Btn primary busy={busy === "replay"} busyLabel="Running replay…" disabled={!idle} onClick={replay}>Run replay</Btn>,

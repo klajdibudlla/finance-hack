@@ -10,7 +10,7 @@ export const dynamic = "force-dynamic";
 const Body = z.discriminatedUnion("action", [
   z.object({ action: z.literal("intake"), text: z.string().min(1), tradeDate: z.string().default(SCENARIO_A.tradeDate) }),
   z.object({ action: z.literal("confirmTicket"), gateId: z.string() }),
-  z.object({ action: z.literal("approvePlan"), gateId: z.string(), plan: z.unknown().optional() }),
+  z.object({ action: z.literal("approvePlan"), gateId: z.string(), plan: z.unknown().optional(), comment: z.string().max(500).optional() }),
   z.object({ action: z.literal("decideAlert"), gateId: z.string(), reply: z.string() }),
   z.object({ action: z.literal("confirmUnwind"), gateId: z.string() }),
   z.object({ action: z.literal("promoteLesson"), lessonId: z.string() }),
@@ -33,7 +33,7 @@ export async function POST(req: Request) {
         if (b.action === "newTrade") { unsub(); s = await resetKeepMemory(); }
         else if (b.action === "intake") await s.agent.send({ event: "pm_idea", text: b.text, tradeDate: b.tradeDate });
         else if (b.action === "confirmTicket") await s.agent.confirmTicket(b.gateId);
-        else if (b.action === "approvePlan") await s.agent.approvePlan(b.gateId, b.plan);
+        else if (b.action === "approvePlan") { await s.agent.approvePlan(b.gateId, b.plan); if (b.comment?.trim()) await s.orch.audit("PM", "gate2.comment", b.comment.trim(), null, null); }
         else if (b.action === "decideAlert") await s.agent.pmReply(b.gateId, b.reply);
         else if (b.action === "confirmUnwind") await s.agent.confirmUnwind(b.gateId);
         else if (b.action === "promoteLesson") await s.memory.promoteToTeam(b.lessonId, new Date().toISOString());
